@@ -1691,6 +1691,19 @@ class WebCRMReportsAndExportsTests(BaseWebCRMTestCase):
             date_to=datetime.date(2026, 6, 30),
         )
         self.assertEqual(resp.context["summary"], expected)
+        analytics = resp.context["analytics"]
+        self.assertIn("presets", analytics)
+        self.assertIn("lead_donut", analytics)
+        self.assertIn("outcome_pie", analytics)
+        self.assertIn("followup_donut", analytics)
+        self.assertIn("daily_bar_chart", analytics)
+        self.assertIn("team_bar_chart", analytics)
+        self.assertContains(resp, 'aria-label="Lead pipeline donut chart"')
+        self.assertContains(resp, 'aria-label="Call outcomes pie chart"')
+        self.assertContains(resp, 'aria-label="Follow-up compliance donut chart"')
+        self.assertContains(resp, 'aria-label="Daily call volume vertical bar chart"')
+        self.assertContains(resp, 'data-date-preset="30d"')
+        self.assertContains(resp, 'data-chart-filter="all"')
 
         # HTMX partial request returns partial template without full HTML shell
         hx_resp = self.client.get(
@@ -2052,6 +2065,9 @@ class WebCRMReportsAndExportsTests(BaseWebCRMTestCase):
         self.assertContains(login_resp, "/static/webcrm/images/favicon.ico?v=20261117")
         self.assertContains(login_resp, "/static/webcrm/images/favicon-32x32.png?v=20261117")
         self.assertContains(login_resp, "/static/webcrm/images/apple-touch-icon.png?v=20261117")
+        self.assertNotContains(login_resp, "/api/v1/")
+        self.assertNotContains(login_resp, "Queue telemetry")
+        self.assertNotContains(login_resp, "Immutable audit")
 
 
 @skipUnless(

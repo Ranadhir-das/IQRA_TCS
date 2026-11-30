@@ -20,8 +20,10 @@ django-environ==0.14.0
 # ─── CORS ─────────────────────────────────────────────────────────────────────
 django-cors-headers==4.9.0
 
-# ─── ASGI / Deployment ────────────────────────────────────────────────────────
+# ─── ASGI / WSGI / Deployment ─────────────────────────────────────────────────
 asgiref==3.12.1
+gunicorn==25.3.0
+redis==5.2.1
 
 # ─── Timezone Data ────────────────────────────────────────────────────────────
 # Required for USE_TZ=True with Asia/Kolkata on platforms without system tz data

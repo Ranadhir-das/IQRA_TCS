@@ -73,3 +73,26 @@ export async function setStoredThemeMode(mode: ThemeMode): Promise<void> {
   const store = await getAdapter();
   await store.setItemAsync(THEME_MODE_KEY, mode);
 }
+
+export async function getSecureStoreItem(key: string): Promise<string | null> {
+  try {
+    const store = await getAdapter();
+    return await store.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
+
+export async function setSecureStoreItem(key: string, value: string): Promise<void> {
+  const store = await getAdapter();
+  await store.setItemAsync(key, value);
+}
+
+export async function deleteSecureStoreItem(key: string): Promise<void> {
+  try {
+    const store = await getAdapter();
+    await store.deleteItemAsync(key);
+  } catch {
+    // Ignore cleanup errors on already-removed keys.
+  }
+}

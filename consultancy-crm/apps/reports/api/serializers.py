@@ -368,3 +368,13 @@ class EmployeePerformanceSerializer(serializers.ModelSerializer):
         calls = getattr(obj, "calls_count", 0)
         total_dur = getattr(obj, "total_call_duration_seconds", 0)
         return round(total_dur / calls, 2) if calls > 0 else 0.0
+
+
+class EmployeeWorkspaceSummaryFilterSerializer(serializers.Serializer):
+    """Query parameter validator for GET /api/v1/reports/employee-summary/."""
+
+    outcome_code = serializers.CharField(
+        required=False,
+        max_length=50,
+        validators=[OUTCOME_CODE_VALIDATOR],
+    )

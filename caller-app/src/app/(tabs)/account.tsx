@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { router } from 'expo-router';
+import React, { useCallback, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
   Alert,
@@ -12,24 +12,42 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppUpdateCard } from '../../components/AppUpdateCard.tsx';
 import { BrandLogo } from '../../components/BrandLogo.tsx';
-import { API_BASE_URL, APP_ENV, APP_NAME } from '../../constants/config.ts';
+import { APP_NAME, APP_VERSION } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
-import { formatDateTime, formatShortDate, getInitials } from '../../utils/format.ts';
+import { fetchPeerAppreciationStatus } from '../../services/peerAppreciation.ts';
+import type { PeerAppreciationStatusResponse } from '../../types/index.ts';
+import {
+  formatDateTime,
+  formatShortDate,
+  getInitials,
+} from '../../utils/format.ts';
+import { useResponsiveLayout } from '../../utils/responsive.ts';
 
 function ProfileDetailRow({
   label,
   value,
   colors,
+  isLast = false,
 }: {
   label: string;
   value: string;
   colors: AppColors;
+  isLast?: boolean;
 }) {
   return (
-    <View style={[detailStyles.row, { borderBottomColor: colors.border }]}>
+    <View
+      style={[
+        detailStyles.row,
+        !isLast && {
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: colors.border,
+        },
+      ]}
+    >
       <Text style={[detailStyles.label, { color: colors.muted }]}>{label}</Text>
       <Text style={[detailStyles.value, { color: colors.text }]} selectable>
         {value || '—'}
@@ -41,7 +59,6 @@ function ProfileDetailRow({
 const detailStyles = StyleSheet.create({
   row: {
     paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -63,46 +80,80 @@ export default function EmployeeAccountScreen() {
   const styles = useAppStyles(createStyles);
   const { colors, mode, toggleTheme } = useAppTheme();
   const { user, refreshProfile, signOut } = useAuth();
+  const { horizontalPadding, contentMaxWidth, isCompact } =
+    useResponsiveLayout();
 
   const [refreshing, setRefreshing] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [peerStatus, setPeerStatus] =
+    useState<PeerAppreciationStatusResponse | null>(null);
+
+  const loadPeerStatus = useCallback(async () => {
+    try {
+      const data = await fetchPeerAppreciationStatus();
+      setPeerStatus(data);
+    } catch {
+      // Ignore silent load errors on Account tab
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadPeerStatus();
+    }, [loadPeerStatus])
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshProfile();
+      await Promise.all([refreshProfile(), loadPeerStatus()]);
     } finally {
       setRefreshing(false);
     }
   };
 
   const handleSignOut = () => {
-    Alert.alert('Sign Out', 'Are you sure you want to sign out of your employee account?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign Out',
-        style: 'destructive',
-        onPress: () => {
-          setSigningOut(true);
-          void signOut()
-            .then(() => {
-              router.replace('/login');
-            })
-            .finally(() => {
-              setSigningOut(false);
-            });
+    Alert.alert(
+      'Sign Out',
+      'Are you sure you want to sign out of your employee account?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: () => {
+            setSigningOut(true);
+            void signOut()
+              .then(() => {
+                router.replace('/login');
+              })
+              .finally(() => {
+                setSigningOut(false);
+              });
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   const displayName = user?.full_name?.trim() || user?.username || 'Employee';
   const initials = getInitials(user?.full_name, user?.username);
 
+  const peerProgressRatio =
+    peerStatus && peerStatus.total_eligible_peers > 0
+      ? Math.min(
+          1,
+          peerStatus.completed_count / peerStatus.total_eligible_peers
+        )
+      : 0;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingHorizontal: horizontalPadding },
+        ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -112,135 +163,287 @@ export default function EmployeeAccountScreen() {
           />
         }
       >
-        <Text style={styles.screenTitle}>Employee Account</Text>
+        <View
+          style={[
+            styles.responsiveContainer,
+            { maxWidth: contentMaxWidth },
+          ]}
+        >
+          <Text
+            style={[
+              styles.screenTitle,
+              isCompact && styles.screenTitleCompact,
+            ]}
+          >
+            Employee Account
+          </Text>
 
-        {/* Identity Banner */}
-        <View style={styles.profileCard}>
-          <View style={styles.avatarLarge}>
-            <Text style={styles.avatarLargeText}>{initials}</Text>
+          {/* Identity Hero Card */}
+          <View style={styles.profileCard}>
+            <View style={styles.avatarRing}>
+              <View style={styles.avatarLarge}>
+                <Text style={styles.avatarLargeText}>{initials}</Text>
+              </View>
+              <View style={styles.onlineIndicatorDot} />
+            </View>
+            <Text style={styles.profileName}>{displayName}</Text>
+            <Text style={styles.profileUsername}>
+              @{user?.username}
+              {user?.designation ? ` · ${user.designation}` : ''}
+            </Text>
+            <View style={styles.badgesRow}>
+              <View style={styles.rolePill}>
+                <Text style={styles.rolePillText}>
+                  {user?.role || 'EMPLOYEE'}
+                </Text>
+              </View>
+              <View style={styles.activePill}>
+                <View style={styles.activeDot} />
+                <Text style={styles.activePillText}>
+                  {user?.is_active ? 'ACTIVE' : 'INACTIVE'}
+                </Text>
+              </View>
+            </View>
           </View>
-          <Text style={styles.profileName}>{displayName}</Text>
-          <Text style={styles.profileUsername}>@{user?.username}</Text>
-          <View style={styles.badgesRow}>
-            <View style={styles.rolePill}>
-              <Text style={styles.rolePillText}>{user?.role || 'EMPLOYEE'}</Text>
-            </View>
-            <View style={styles.activePill}>
-              <Text style={styles.activePillText}>
-                {user?.is_active ? 'ACTIVE' : 'INACTIVE'}
+
+          {/* Monthly Peer Appreciation Interactive Summary Card */}
+          <View style={styles.sectionCard}>
+            <View style={styles.sectionHeaderWithBadge}>
+              <Text style={styles.sectionCardTitleNoMargin}>
+                Monthly Peer Appreciation
               </Text>
+              {peerStatus?.month_label ? (
+                <View style={styles.cyclePill}>
+                  <Text style={styles.cyclePillText}>
+                    {peerStatus.month_label}
+                  </Text>
+                </View>
+              ) : null}
             </View>
+
+            <View style={styles.peerHighlightGrid}>
+              <View style={styles.peerHighlightTile}>
+                <Text style={styles.peerHighlightValue}>
+                  {peerStatus
+                    ? peerStatus.received_appreciation.average_score !== null
+                      ? `${peerStatus.received_appreciation.average_score.toFixed(1)} / 10`
+                      : '—'
+                    : '…'}
+                </Text>
+                <Text style={styles.peerHighlightLabel}>
+                  Received Avg ({peerStatus?.received_appreciation.review_count ?? 0}{' '}
+                  {peerStatus?.received_appreciation.review_count === 1
+                    ? 'review'
+                    : 'reviews'})
+                </Text>
+              </View>
+
+              <View style={styles.peerHighlightTile}>
+                <Text
+                  style={[
+                    styles.peerHighlightValue,
+                    {
+                      color: peerStatus?.is_completed
+                        ? colors.success
+                        : colors.primary,
+                    },
+                  ]}
+                >
+                  {peerStatus
+                    ? `${peerStatus.completed_count} / ${peerStatus.total_eligible_peers}`
+                    : '…'}
+                </Text>
+                <Text style={styles.peerHighlightLabel}>
+                  {peerStatus?.is_completed
+                    ? 'Cycle Completed'
+                    : `${peerStatus?.remaining_count ?? 0} Pending`}
+                </Text>
+              </View>
+            </View>
+
+            {peerStatus && peerStatus.total_eligible_peers > 0 ? (
+              <View style={styles.peerProgressTrack}>
+                <View
+                  style={[
+                    styles.peerProgressFill,
+                    {
+                      width: `${Math.round(peerProgressRatio * 100)}%`,
+                      backgroundColor: peerStatus.is_completed
+                        ? colors.success
+                        : colors.primary,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+
+            <ProfileDetailRow
+              label="Current Review Cycle"
+              value={peerStatus?.month_label || peerStatus?.month || 'Loading…'}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Completion Status"
+              value={
+                peerStatus
+                  ? peerStatus.is_completed
+                    ? `Completed (${peerStatus.completed_count}/${peerStatus.total_eligible_peers})`
+                    : `${peerStatus.remaining_count} of ${peerStatus.total_eligible_peers} remaining`
+                  : 'Loading…'
+              }
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Given Reviews"
+              value={
+                peerStatus ? `${peerStatus.completed_count} submitted` : '—'
+              }
+              colors={colors}
+            />
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Peer Appreciation Screen"
+              onPress={() => router.push('/peer-appreciation')}
+              style={({ pressed }) => [
+                styles.actionRowButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.flexOne}>
+                <Text style={styles.preferenceTitle}>
+                  {peerStatus?.has_pending
+                    ? 'Complete Monthly Peer Appreciation'
+                    : 'View Peer Appreciation Details'}
+                </Text>
+                <Text style={styles.preferenceSubtext}>
+                  Rate Collaboration & Support (1–10) · Aggregate received summary
+                </Text>
+              </View>
+              <Text style={styles.chevronText}>›</Text>
+            </Pressable>
           </View>
-        </View>
 
-        {/* Employee Information */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionCardTitle}>Profile Information</Text>
-          <ProfileDetailRow
-            label="Full Name"
-            value={user?.full_name || '—'}
-            colors={colors}
-          />
-          <ProfileDetailRow
-            label="Username"
-            value={user?.username || '—'}
-            colors={colors}
-          />
-          <ProfileDetailRow
-            label="Designation"
-            value={user?.designation || 'Not specified'}
-            colors={colors}
-          />
-          <ProfileDetailRow
-            label="Phone"
-            value={user?.phone || 'Not provided'}
-            colors={colors}
-          />
-          <ProfileDetailRow
-            label="Email"
-            value={user?.email || 'Not provided'}
-            colors={colors}
-          />
-          <ProfileDetailRow
-            label="Joined"
-            value={formatShortDate(user?.date_joined)}
-            colors={colors}
-          />
-          <ProfileDetailRow
-            label="Last Sign-In"
-            value={formatDateTime(user?.last_login)}
-            colors={colors}
-          />
-        </View>
-
-        {/* Preferences & Security */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionCardTitle}>Security & Preferences</Text>
-
-          <View style={styles.preferenceRow}>
-            <View>
-              <Text style={styles.preferenceTitle}>Dark Mode</Text>
-              <Text style={styles.preferenceSubtext}>
-                Current theme: {mode === 'dark' ? 'Dark' : 'Light'}
-              </Text>
-            </View>
-            <Switch
-              value={mode === 'dark'}
-              onValueChange={toggleTheme}
-              trackColor={{ false: colors.border, true: colors.primary }}
+          {/* Employee Information */}
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionCardTitle}>Profile Information</Text>
+            <ProfileDetailRow
+              label="Full Name"
+              value={user?.full_name || '—'}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Username"
+              value={user?.username || '—'}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Designation"
+              value={user?.designation || 'Not specified'}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Phone"
+              value={user?.phone || 'Not provided'}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Email"
+              value={user?.email || 'Not provided'}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Joined"
+              value={formatShortDate(user?.date_joined)}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Last Sign-In"
+              value={formatDateTime(user?.last_login)}
+              colors={colors}
+              isLast
             />
           </View>
 
+          {/* Preferences & Security */}
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionCardTitle}>Security & Preferences</Text>
+
+            <View style={styles.preferenceRow}>
+              <View style={styles.flexOne}>
+                <Text style={styles.preferenceTitle}>Dark Mode</Text>
+                <Text style={styles.preferenceSubtext}>
+                  Current theme: {mode === 'dark' ? 'Dark' : 'Light'}
+                </Text>
+              </View>
+              <Switch
+                value={mode === 'dark'}
+                onValueChange={toggleTheme}
+                trackColor={{ false: colors.border, true: colors.primary }}
+              />
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/change-password')}
+              style={({ pressed }) => [
+                styles.actionRowButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.flexOne}>
+                <Text style={styles.preferenceTitle}>Change Password</Text>
+                <Text style={styles.preferenceSubtext}>
+                  Update your IQRA TCS employee password
+                </Text>
+              </View>
+              <Text style={styles.chevronText}>›</Text>
+            </Pressable>
+          </View>
+
+          {/* In-App Updates */}
+          <AppUpdateCard />
+
+          {/* Application Metadata */}
+          <View style={styles.sectionCard}>
+            <View style={styles.appInfoBrandHeader}>
+              <BrandLogo size={36} accessibilityLabel="IQRA TCS logo" />
+              <Text style={styles.sectionCardTitleNoMargin}>
+                Application Info
+              </Text>
+            </View>
+            <ProfileDetailRow label="App" value={APP_NAME} colors={colors} />
+            <ProfileDetailRow
+              label="Version"
+              value={APP_VERSION}
+              colors={colors}
+            />
+            <ProfileDetailRow
+              label="Security"
+              value="Encrypted Session"
+              colors={colors}
+              isLast
+            />
+          </View>
+
+          {/* Sign Out */}
           <Pressable
             accessibilityRole="button"
-            onPress={() => router.push('/change-password')}
+            accessibilityLabel="Sign Out"
+            disabled={signingOut}
+            onPress={handleSignOut}
             style={({ pressed }) => [
-              styles.actionRowButton,
+              styles.signOutButton,
               pressed && styles.buttonPressed,
             ]}
           >
-            <View>
-              <Text style={styles.preferenceTitle}>Change Password</Text>
-              <Text style={styles.preferenceSubtext}>
-                Update your IQRA TCS employee password
-              </Text>
-            </View>
-            <Text style={styles.chevronText}>›</Text>
+            {signingOut ? (
+              <ActivityIndicator size="small" color={colors.danger} />
+            ) : (
+              <Text style={styles.signOutButtonText}>Sign Out</Text>
+            )}
           </Pressable>
         </View>
-
-        {/* Application Metadata */}
-        <View style={styles.sectionCard}>
-          <View style={styles.appInfoBrandHeader}>
-            <BrandLogo size={36} accessibilityLabel="IQRA TCS logo" />
-            <Text style={styles.sectionCardTitleNoMargin}>Application Info</Text>
-          </View>
-          <ProfileDetailRow label="App" value={APP_NAME} colors={colors} />
-          <ProfileDetailRow
-            label="Environment"
-            value={APP_ENV.toUpperCase()}
-            colors={colors}
-          />
-          <ProfileDetailRow label="API Server" value={API_BASE_URL} colors={colors} />
-        </View>
-
-        {/* Sign Out */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Sign Out"
-          disabled={signingOut}
-          onPress={handleSignOut}
-          style={({ pressed }) => [
-            styles.signOutButton,
-            pressed && styles.buttonPressed,
-          ]}
-        >
-          {signingOut ? (
-            <ActivityIndicator size="small" color={colors.danger} />
-          ) : (
-            <Text style={styles.signOutButtonText}>Sign Out</Text>
-          )}
-        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
@@ -253,9 +456,12 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.background,
     },
     scrollContent: {
-      paddingHorizontal: 18,
       paddingTop: 14,
-      paddingBottom: 36,
+      paddingBottom: 116,
+    },
+    responsiveContainer: {
+      width: '100%',
+      alignSelf: 'center',
     },
     screenTitle: {
       fontSize: 22,
@@ -263,14 +469,25 @@ const createStyles = (colors: AppColors) =>
       color: colors.text,
       marginBottom: 14,
     },
+    screenTitleCompact: {
+      fontSize: 19,
+    },
     profileCard: {
       backgroundColor: colors.surface,
-      borderRadius: 16,
+      borderRadius: 18,
       padding: 20,
       borderWidth: 1,
       borderColor: colors.border,
       alignItems: 'center',
       marginBottom: 16,
+    },
+    avatarRing: {
+      position: 'relative',
+      padding: 3,
+      borderRadius: 40,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+      marginBottom: 10,
     },
     avatarLarge: {
       width: 68,
@@ -279,7 +496,17 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.primaryDark,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 10,
+    },
+    onlineIndicatorDot: {
+      position: 'absolute',
+      bottom: 2,
+      right: 2,
+      width: 15,
+      height: 15,
+      borderRadius: 7.5,
+      backgroundColor: colors.success,
+      borderWidth: 2.5,
+      borderColor: colors.surface,
     },
     avatarLargeText: {
       color: '#FFFFFF',
@@ -296,6 +523,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 13.5,
       color: colors.muted,
       marginTop: 2,
+      textAlign: 'center',
     },
     badgesRow: {
       flexDirection: 'row',
@@ -305,7 +533,7 @@ const createStyles = (colors: AppColors) =>
     },
     rolePill: {
       paddingHorizontal: 10,
-      paddingVertical: 3,
+      paddingVertical: 3.5,
       borderRadius: 999,
       backgroundColor: colors.accentSoft,
     },
@@ -315,10 +543,19 @@ const createStyles = (colors: AppColors) =>
       color: colors.primary,
     },
     activePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       paddingHorizontal: 10,
-      paddingVertical: 3,
+      paddingVertical: 3.5,
       borderRadius: 999,
       backgroundColor: colors.successSoft,
+    },
+    activeDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.success,
     },
     activePillText: {
       fontSize: 11,
@@ -334,6 +571,61 @@ const createStyles = (colors: AppColors) =>
       borderWidth: 1,
       borderColor: colors.border,
       marginBottom: 16,
+    },
+    sectionHeaderWithBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginBottom: 12,
+    },
+    cyclePill: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 3.5,
+      borderRadius: 999,
+    },
+    cyclePillText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    peerHighlightGrid: {
+      flexDirection: 'row',
+      gap: 10,
+      marginBottom: 10,
+    },
+    peerHighlightTile: {
+      flex: 1,
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 10,
+      alignItems: 'center',
+    },
+    peerHighlightValue: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.primary,
+      fontVariant: ['tabular-nums'],
+    },
+    peerHighlightLabel: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: colors.muted,
+      marginTop: 3,
+      textAlign: 'center',
+    },
+    peerProgressTrack: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.surfaceMuted,
+      overflow: 'hidden',
+      marginBottom: 8,
+    },
+    peerProgressFill: {
+      height: '100%',
+      borderRadius: 3,
     },
     sectionCardTitle: {
       fontSize: 15,
@@ -359,12 +651,17 @@ const createStyles = (colors: AppColors) =>
       paddingVertical: 12,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
+      gap: 12,
     },
     actionRowButton: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: 14,
+      paddingVertical: 12,
+      gap: 12,
+    },
+    flexOne: {
+      flex: 1,
     },
     preferenceTitle: {
       fontSize: 14.5,
@@ -379,17 +676,17 @@ const createStyles = (colors: AppColors) =>
     chevronText: {
       fontSize: 22,
       color: colors.muted,
-      fontWeight: '500',
+      fontWeight: '600',
     },
     signOutButton: {
       backgroundColor: colors.dangerSoft,
-      borderWidth: 1,
-      borderColor: colors.danger,
       borderRadius: 14,
       paddingVertical: 14,
       alignItems: 'center',
       justifyContent: 'center',
-      marginTop: 4,
+      borderWidth: 1,
+      borderColor: colors.danger,
+      minHeight: 48,
     },
     signOutButtonText: {
       fontSize: 15,

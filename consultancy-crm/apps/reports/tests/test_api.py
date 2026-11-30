@@ -1300,3 +1300,153 @@ class ReportingQueryCountPerformanceTest(ReportingBaseTestCase):
                         },
                     )
                     self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+
+class EmployeeWorkspaceSummaryTests(ReportingBaseTestCase):
+    """Tests for GET /api/v1/reports/employee-summary/, root redirect, and health endpoint."""
+
+    SUMMARY_URL = "/api/v1/reports/employee-summary/"
+
+    def test_requires_active_non_superuser_employee_role(self):
+        unauth_res = self.client.get(self.SUMMARY_URL)
+        self.assertEqual(unauth_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.force_authenticate(user=self.admin)
+        admin_res = self.client.get(self.SUMMARY_URL)
+        self.assertEqual(admin_res.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.superuser_employee)
+        super_res = self.client.get(self.SUMMARY_URL)
+        self.assertEqual(super_res.status_code, status.HTTP_403_FORBIDDEN)
+
+        inactive_emp = User.objects.create_user(
+            username="inactive_caller",
+            password="EmpPassword123!",
+            role=User.Role.EMPLOYEE,
+            is_active=False,
+        )
+        self.client.force_authenticate(user=inactive_emp)
+        inactive_res = self.client.get(self.SUMMARY_URL)
+        self.assertEqual(inactive_res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_returns_strict_isolated_employee_summary_and_outcome_filtering(self):
+        now_local = timezone.now().astimezone(KOLKATA_TZ)
+        today_local = now_local.date()
+        today_noon = datetime(
+            today_local.year, today_local.month, today_local.day, 12, 0, tzinfo=KOLKATA_TZ
+        )
+
+        lead_new = Lead.objects.create(
+            name="Alice New",
+            phone="+919800001001",
+            status=Lead.Status.NEW,
+            assigned_to=self.emp_alice,
+            internal_notes="Secret admin note",
+        )
+        lead_contacted = Lead.objects.create(
+            name="Alice Contacted",
+            phone="+919800001002",
+            status=Lead.Status.CONTACTED,
+            assigned_to=self.emp_alice,
+        )
+        Lead.objects.create(
+            name="Alice Archived",
+            phone="+919800001003",
+            status=Lead.Status.INTERESTED,
+            assigned_to=self.emp_alice,
+            is_archived=True,
+        )
+        bob_lead = Lead.objects.create(
+            name="Bob Lead",
+            phone="+919800002001",
+            status=Lead.Status.INTERESTED,
+            assigned_to=self.emp_bob,
+        )
+
+        self._create_followup(
+            lead=lead_new,
+            owner=self.emp_alice,
+            scheduled_at=today_noon - timedelta(days=1),
+        )
+        self._create_followup(
+            lead=lead_contacted,
+            owner=self.emp_alice,
+            scheduled_at=today_noon,
+        )
+        self._create_followup(
+            lead=bob_lead,
+            owner=self.emp_bob,
+            scheduled_at=today_noon,
+        )
+
+        self._create_call(
+            lead=lead_new,
+            caller=self.emp_alice,
+            outcome=self.outcome_interested,
+            started_at=today_noon - timedelta(hours=1),
+            duration_seconds=120,
+        )
+        self._create_call(
+            lead=lead_contacted,
+            caller=self.emp_alice,
+            outcome=self.outcome_no_answer,
+            started_at=today_noon - timedelta(minutes=30),
+            duration_seconds=30,
+        )
+        self._create_call(
+            lead=bob_lead,
+            caller=self.emp_bob,
+            outcome=self.outcome_interested,
+            started_at=today_noon - timedelta(minutes=15),
+            duration_seconds=300,
+        )
+
+        self.client.force_authenticate(user=self.emp_alice)
+        with self.assertNumQueries(4):
+            res = self.client.get(self.SUMMARY_URL)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        data = res.data
+        self.assertEqual(data["timezone"], "Asia/Kolkata")
+        self.assertEqual(data["leads"]["total_assigned"], 2)
+        self.assertEqual(data["leads"]["new_count"], 1)
+        self.assertEqual(data["leads"]["contacted_count"], 1)
+        self.assertEqual(data["leads"]["interested_count"], 0)
+        self.assertEqual(
+            data["leads"]["pipeline_percentages"],
+            {"new_pct": 50, "contacted_pct": 50, "interested_pct": 0},
+        )
+        self.assertEqual(data["follow_ups"]["pending_count"], 2)
+        self.assertEqual(data["follow_ups"]["overdue_count"], 1)
+        self.assertEqual(data["follow_ups"]["today_count"], 1)
+        self.assertEqual(data["follow_ups"]["upcoming_count"], 0)
+        self.assertEqual(data["calls"]["total_calls"], 2)
+        self.assertEqual(data["calls"]["today_calls_count"], 2)
+        self.assertEqual(data["calls"]["total_talk_time_seconds"], 150)
+        self.assertEqual(data["calls"]["average_duration_seconds"], 75)
+        self.assertEqual(len(data["recent_leads"]), 2)
+        for item in data["recent_leads"]:
+            self.assertNotIn("internal_notes", item)
+            self.assertNotIn("assigned_to", item)
+
+        # Filtered by outcome_code
+        filtered_res = self.client.get(
+            self.SUMMARY_URL, {"outcome_code": self.outcome_interested.code}
+        )
+        self.assertEqual(filtered_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(filtered_res.data["calls"]["total_calls"], 1)
+        self.assertEqual(filtered_res.data["calls"]["total_talk_time_seconds"], 120)
+        self.assertEqual(filtered_res.data["calls"]["average_duration_seconds"], 120)
+
+        # Reject employee_id or unknown filters (prevents IDOR probing)
+        bad_res = self.client.get(self.SUMMARY_URL, {"employee_id": self.emp_bob.id})
+        self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_root_redirect_and_health_endpoint(self):
+        root_res = self.client.get("/")
+        self.assertEqual(root_res.status_code, status.HTTP_302_FOUND)
+        self.assertEqual(root_res["Location"], "/crm/")
+
+        health_res = self.client.get("/api/v1/health/")
+        self.assertEqual(health_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(health_res.json(), {"status": "ok"})

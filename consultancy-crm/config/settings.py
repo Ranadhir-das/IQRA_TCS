@@ -51,6 +51,8 @@ INSTALLED_APPS = [
     "apps.calls",
     "apps.followups",
     "apps.reports",
+    "apps.appreciation",
+    "apps.releases",
     "apps.webcrm",
 ]
 
@@ -164,6 +166,9 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+APP_RELEASE_USE_X_ACCEL_REDIRECT = env.bool(
+    "APP_RELEASE_USE_X_ACCEL_REDIRECT", default=False
+)
 
 # ─── Admin Web CRM Session Login Settings ─────────────────────────────────────
 LOGIN_URL = "/crm/login/"

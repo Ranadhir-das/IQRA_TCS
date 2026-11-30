@@ -16,18 +16,28 @@ import { DEFAULT_LEADS_PAGE_SIZE } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { fetchActiveCallOutcomes, fetchMyCallHistory } from '../../services/calls.ts';
+import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
 import type { CallHistoryItem, CallOutcome } from '../../types/index.ts';
-import { formatDateTime, formatDurationSeconds } from '../../utils/format.ts';
+import {
+  formatDateTime,
+  formatDurationSeconds,
+  getInitials,
+} from '../../utils/format.ts';
+import { useResponsiveLayout } from '../../utils/responsive.ts';
 
 export default function MyCallHistoryScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
+  const { horizontalPadding, contentMaxWidth, isCompact } =
+    useResponsiveLayout();
 
   const [outcomes, setOutcomes] = useState<CallOutcome[]>([]);
   const [selectedOutcomeCode, setSelectedOutcomeCode] = useState<string>('ALL');
 
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [talkTimeSeconds, setTalkTimeSeconds] = useState(0);
+  const [avgDurationSeconds, setAvgDurationSeconds] = useState(0);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -68,18 +78,31 @@ export default function MyCallHistoryScreen() {
       }
 
       try {
-        const response = await fetchMyCallHistory(
-          {
-            page: targetPage,
-            page_size: DEFAULT_LEADS_PAGE_SIZE,
-            outcome_code: outcomeFilter === 'ALL' ? undefined : outcomeFilter,
-          },
-          controller.signal
-        );
+        const outcomeParam = outcomeFilter === 'ALL' ? undefined : outcomeFilter;
+        const [response, summary] = await Promise.all([
+          fetchMyCallHistory(
+            {
+              page: targetPage,
+              page_size: DEFAULT_LEADS_PAGE_SIZE,
+              outcome_code: outcomeParam,
+            },
+            controller.signal
+          ),
+          mode === 'append'
+            ? Promise.resolve(null)
+            : fetchEmployeeWorkspaceSummary(
+                { outcome_code: outcomeParam },
+                controller.signal
+              ).catch(() => null),
+        ]);
 
         if (controller.signal.aborted) return;
 
         setTotalCount(response.count);
+        if (summary) {
+          setTalkTimeSeconds(summary.calls.total_talk_time_seconds);
+          setAvgDurationSeconds(summary.calls.average_duration_seconds);
+        }
         setHasNextPage(Boolean(response.next));
         setPage(targetPage);
 
@@ -129,130 +152,222 @@ export default function MyCallHistoryScreen() {
   );
 
   const renderCallItem = ({ item }: { item: CallHistoryItem }) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open lead ${item.lead_name}`}
-      onPress={() =>
-        router.push({
-          pathname: '/lead-details',
-          params: { id: String(item.lead_id) },
-        })
-      }
-      style={({ pressed }) => [
-        styles.card,
-        pressed && styles.cardPressed,
-      ]}
-    >
-      <View style={styles.cardTopRow}>
-        <Text style={styles.leadName} numberOfLines={1}>
-          {item.lead_name || `Lead #${item.lead_id}`}
-        </Text>
-        <View style={styles.outcomeBadge}>
-          <Text style={styles.outcomeBadgeText} numberOfLines={1}>
-            {item.outcome_label_snapshot || item.outcome_code_snapshot}
-          </Text>
+    <View style={styles.card}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open lead ${item.lead_name}`}
+        onPress={() =>
+          router.push({
+            pathname: '/lead-details',
+            params: { id: String(item.lead_id) },
+          })
+        }
+        style={({ pressed }) => [
+          styles.cardBody,
+          pressed && styles.cardPressed,
+        ]}
+      >
+        <View style={styles.cardTopRow}>
+          <View style={styles.avatarBadge}>
+            <Text style={styles.avatarBadgeText}>
+              {getInitials(item.lead_name)}
+            </Text>
+          </View>
+          <View style={styles.leadInfoCol}>
+            <Text style={styles.leadName}>
+              {item.lead_name || `Lead #${item.lead_id}`}
+            </Text>
+            <Text style={styles.metaText}>{formatDateTime(item.started_at)}</Text>
+          </View>
+          <View style={styles.outcomeBadge}>
+            <View style={styles.outcomeDot} />
+            <Text style={styles.outcomeBadgeText} numberOfLines={1}>
+              {item.outcome_label_snapshot || item.outcome_code_snapshot}
+            </Text>
+          </View>
         </View>
-      </View>
 
-      <View style={styles.metaRow}>
-        <Text style={styles.metaText}>{formatDateTime(item.started_at)}</Text>
-        <View style={styles.durationPill}>
-          <Text style={styles.durationPillText}>
-            Duration: {formatDurationSeconds(item.duration_seconds)}
+        <View style={styles.metaRow}>
+          <Text style={styles.outcomeCodeSubtext}>
+            Code: {item.outcome_code_snapshot}
           </Text>
+          <View style={styles.durationPill}>
+            <Text style={styles.durationPillText}>
+              Duration: {formatDurationSeconds(item.duration_seconds)}
+            </Text>
+          </View>
         </View>
-      </View>
 
-      {item.employee_notes ? (
-        <Text style={styles.notesText}>{item.employee_notes}</Text>
-      ) : null}
+        {item.employee_notes ? (
+          <Text style={styles.notesText}>{item.employee_notes}</Text>
+        ) : null}
+      </Pressable>
 
       <View style={styles.cardFooterRow}>
-        <Text style={styles.outcomeCodeSubtext}>
-          Code: {item.outcome_code_snapshot}
-        </Text>
-        <Text style={styles.openLeadHint}>View Lead ›</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Schedule follow-up for ${item.lead_name}`}
+          onPress={() =>
+            router.push({
+              pathname: '/schedule-followup',
+              params: {
+                mode: 'create',
+                leadId: String(item.lead_id),
+                leadName: item.lead_name,
+                callId: String(item.id),
+              },
+            })
+          }
+          style={({ pressed }) => [
+            styles.followUpQuickLink,
+            pressed && styles.cardPressed,
+          ]}
+        >
+          <Text style={styles.followUpQuickLinkText}>+ Follow-Up</Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            router.push({
+              pathname: '/lead-details',
+              params: { id: String(item.lead_id) },
+            })
+          }
+          style={({ pressed }) => [
+            styles.openLeadBtn,
+            pressed && styles.cardPressed,
+          ]}
+        >
+          <Text style={styles.openLeadHint}>View Lead ›</Text>
+        </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.headerBlock}>
-        <View style={styles.titleRow}>
-          <View>
-            <Text style={styles.screenTitle}>My Call History</Text>
-            <Text style={styles.screenSubtitle}>
-              {loading && calls.length === 0
-                ? 'Loading your logged calls…'
-                : `${totalCount} ${totalCount === 1 ? 'call' : 'calls'} recorded`}
-            </Text>
-          </View>
-          {selectedOutcomeCode !== 'ALL' ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setSelectedOutcomeCode('ALL')}
-              style={styles.resetPill}
-            >
-              <Text style={styles.resetPillText}>Show All</Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        {outcomes.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterChipsRow}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedOutcomeCode === 'ALL' }}
-              onPress={() => setSelectedOutcomeCode('ALL')}
-              style={[
-                styles.filterChip,
-                selectedOutcomeCode === 'ALL' && styles.filterChipSelected,
-              ]}
-            >
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <View
+        style={[
+          styles.headerBlock,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
+        <View
+          style={[
+            styles.responsiveInner,
+            { maxWidth: contentMaxWidth },
+          ]}
+        >
+          <View style={styles.titleRow}>
+            <View>
               <Text
                 style={[
-                  styles.filterChipText,
-                  selectedOutcomeCode === 'ALL' && styles.filterChipTextSelected,
+                  styles.screenTitle,
+                  isCompact && styles.screenTitleCompact,
                 ]}
               >
-                All Outcomes
+                My Call History
               </Text>
-            </Pressable>
-            {outcomes.map((o) => {
-              const selected = selectedOutcomeCode === o.code;
-              return (
-                <Pressable
-                  key={o.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => setSelectedOutcomeCode(o.code)}
+              <Text style={styles.screenSubtitle}>
+                {loading && calls.length === 0
+                  ? 'Loading your logged calls…'
+                  : `${totalCount} ${totalCount === 1 ? 'call' : 'calls'} recorded`}
+              </Text>
+            </View>
+            {selectedOutcomeCode !== 'ALL' ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setSelectedOutcomeCode('ALL')}
+                style={styles.resetPill}
+              >
+                <Text style={styles.resetPillText}>Show All</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {/* Compact Talk-Time & Volume Summary Strip */}
+          {calls.length > 0 ? (
+            <View style={styles.summaryStrip}>
+              <View style={styles.summaryTile}>
+                <Text style={styles.summaryValue}>{totalCount}</Text>
+                <Text style={styles.summaryLabel}>Total Logged</Text>
+              </View>
+              <View style={styles.summaryTile}>
+                <Text style={[styles.summaryValue, { color: colors.primary }]}>
+                  {formatDurationSeconds(talkTimeSeconds)}
+                </Text>
+                <Text style={styles.summaryLabel}>Talk Time</Text>
+              </View>
+              <View style={styles.summaryTile}>
+                <Text style={[styles.summaryValue, { color: colors.success }]}>
+                  {formatDurationSeconds(avgDurationSeconds)}
+                </Text>
+                <Text style={styles.summaryLabel}>Avg Duration</Text>
+              </View>
+            </View>
+          ) : null}
+
+          {outcomes.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterChipsRow}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedOutcomeCode === 'ALL' }}
+                onPress={() => setSelectedOutcomeCode('ALL')}
+                style={[
+                  styles.filterChip,
+                  selectedOutcomeCode === 'ALL' && styles.filterChipSelected,
+                ]}
+              >
+                <Text
                   style={[
-                    styles.filterChip,
-                    selected && styles.filterChipSelected,
+                    styles.filterChipText,
+                    selectedOutcomeCode === 'ALL' && styles.filterChipTextSelected,
                   ]}
                 >
-                  <Text
+                  All Outcomes
+                </Text>
+              </Pressable>
+              {outcomes.map((o) => {
+                const selected = selectedOutcomeCode === o.code;
+                return (
+                  <Pressable
+                    key={o.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => setSelectedOutcomeCode(o.code)}
                     style={[
-                      styles.filterChipText,
-                      selected && styles.filterChipTextSelected,
+                      styles.filterChip,
+                      selected && styles.filterChipSelected,
                     ]}
                   >
-                    {o.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        ) : null}
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        selected && styles.filterChipTextSelected,
+                      ]}
+                    >
+                      {o.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+        </View>
       </View>
 
       {error ? (
-        <View style={styles.bannerWrap}>
+        <View
+          style={[
+            styles.bannerWrap,
+            { paddingHorizontal: horizontalPadding },
+          ]}
+        >
           <ErrorBanner
             message={error}
             actionLabel="Retry"
@@ -273,9 +388,15 @@ export default function MyCallHistoryScreen() {
           data={calls}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderCallItem}
-          contentContainerStyle={
-            calls.length === 0 ? styles.emptyListContent : styles.listContent
-          }
+          contentContainerStyle={[
+            calls.length === 0 ? styles.emptyListContent : styles.listContent,
+            {
+              paddingHorizontal: horizontalPadding,
+              maxWidth: contentMaxWidth + horizontalPadding * 2,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -330,12 +451,15 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.background,
     },
     headerBlock: {
-      paddingHorizontal: 18,
       paddingTop: 12,
       paddingBottom: 10,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
       backgroundColor: colors.background,
+    },
+    responsiveInner: {
+      width: '100%',
+      alignSelf: 'center',
     },
     titleRow: {
       flexDirection: 'row',
@@ -347,6 +471,9 @@ const createStyles = (colors: AppColors) =>
       fontSize: 22,
       fontWeight: '800',
       color: colors.text,
+    },
+    screenTitleCompact: {
+      fontSize: 19,
     },
     screenSubtitle: {
       fontSize: 13,
@@ -363,6 +490,33 @@ const createStyles = (colors: AppColors) =>
       fontSize: 12.5,
       fontWeight: '700',
       color: colors.primary,
+    },
+    summaryStrip: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 10,
+    },
+    summaryTile: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      paddingVertical: 8,
+      paddingHorizontal: 8,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    summaryValue: {
+      fontSize: 15.5,
+      fontWeight: '800',
+      color: colors.text,
+      fontVariant: ['tabular-nums'],
+    },
+    summaryLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.muted,
+      marginTop: 2,
     },
     filterChipsRow: {
       flexDirection: 'row',
@@ -391,48 +545,72 @@ const createStyles = (colors: AppColors) =>
       fontWeight: '700',
     },
     bannerWrap: {
-      paddingHorizontal: 18,
       paddingTop: 12,
     },
     listContent: {
-      paddingHorizontal: 18,
       paddingTop: 14,
-      paddingBottom: 28,
+      paddingBottom: 112,
       gap: 12,
     },
     emptyListContent: {
       flexGrow: 1,
-      paddingHorizontal: 18,
       justifyContent: 'center',
     },
     card: {
       backgroundColor: colors.surface,
       borderRadius: 16,
-      padding: 16,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    cardBody: {
+      padding: 15,
     },
     cardPressed: {
       opacity: 0.84,
     },
     cardTopRow: {
       flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
+      alignItems: 'flex-start',
       gap: 10,
     },
-    leadName: {
+    avatarBadge: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: colors.accentSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 1,
+    },
+    avatarBadgeText: {
+      fontSize: 13.5,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    leadInfoCol: {
       flex: 1,
-      fontSize: 16.5,
+    },
+    leadName: {
+      fontSize: 16,
       fontWeight: '700',
       color: colors.text,
     },
     outcomeBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       backgroundColor: colors.accentSoft,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 999,
-      maxWidth: '52%',
+      maxWidth: '48%',
+    },
+    outcomeDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.primary,
     },
     outcomeBadgeText: {
       fontSize: 11.5,
@@ -443,24 +621,26 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginTop: 8,
+      marginTop: 10,
       gap: 10,
     },
     metaText: {
-      fontSize: 13,
-      color: colors.secondary,
+      fontSize: 12.5,
+      color: colors.muted,
       fontWeight: '500',
+      marginTop: 2,
     },
     durationPill: {
       backgroundColor: colors.surfaceMuted,
-      paddingHorizontal: 9,
-      paddingVertical: 3,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
       borderRadius: 8,
     },
     durationPillText: {
       fontSize: 12,
       fontWeight: '700',
       color: colors.secondary,
+      fontVariant: ['tabular-nums'],
     },
     notesText: {
       marginTop: 10,
@@ -476,14 +656,27 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginTop: 10,
-      paddingTop: 8,
+      paddingHorizontal: 15,
+      paddingVertical: 10,
+      backgroundColor: colors.surfaceMuted,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.border,
     },
     outcomeCodeSubtext: {
-      fontSize: 11.5,
+      fontSize: 12,
       color: colors.muted,
+      fontWeight: '500',
+    },
+    followUpQuickLink: {
+      paddingVertical: 2,
+    },
+    followUpQuickLinkText: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.secondary,
+    },
+    openLeadBtn: {
+      paddingVertical: 2,
     },
     openLeadHint: {
       fontSize: 12.5,

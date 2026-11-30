@@ -21,20 +21,39 @@ import { fetchMyCallHistory } from '../services/calls.ts';
 import { openNativeDialer } from '../services/dialer.ts';
 import { completeFollowUp, fetchMyFollowUps } from '../services/followUps.ts';
 import { fetchAssignedLeadDetail } from '../services/leads.ts';
-import type { CallHistoryItem, EmployeeFollowUp, EmployeeLead } from '../types/index.ts';
-import { formatDateTime, formatDurationSeconds } from '../utils/format.ts';
+import type {
+  CallHistoryItem,
+  EmployeeFollowUp,
+  EmployeeLead,
+} from '../types/index.ts';
+import {
+  formatDateTime,
+  formatDurationSeconds,
+  getInitials,
+} from '../utils/format.ts';
+import { useResponsiveLayout } from '../utils/responsive.ts';
 
 function DetailField({
   label,
   value,
   colors,
+  isLast = false,
 }: {
   label: string;
   value: string;
   colors: AppColors;
+  isLast?: boolean;
 }) {
   return (
-    <View style={[fieldStyles.row, { borderBottomColor: colors.border }]}>
+    <View
+      style={[
+        fieldStyles.row,
+        !isLast && {
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: colors.border,
+        },
+      ]}
+    >
       <Text style={[fieldStyles.label, { color: colors.muted }]}>{label}</Text>
       <Text style={[fieldStyles.value, { color: colors.text }]} selectable>
         {value || 'Not provided'}
@@ -46,11 +65,10 @@ function DetailField({
 const fieldStyles = StyleSheet.create({
   row: {
     paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   label: {
-    fontSize: 12.5,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '700',
     marginBottom: 4,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
@@ -65,9 +83,12 @@ export default function LeadDetailsScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
   const { id } = useLocalSearchParams<{ id?: string }>();
+  const { horizontalPadding, contentMaxWidth } = useResponsiveLayout();
 
   const [lead, setLead] = useState<EmployeeLead | null>(null);
-  const [pendingFollowUps, setPendingFollowUps] = useState<EmployeeFollowUp[]>([]);
+  const [pendingFollowUps, setPendingFollowUps] = useState<EmployeeFollowUp[]>(
+    []
+  );
   const [recentCalls, setRecentCalls] = useState<CallHistoryItem[]>([]);
 
   const [loading, setLoading] = useState(true);
@@ -80,7 +101,9 @@ export default function LeadDetailsScreen() {
     openedAtIso: string;
   } | null>(null);
   const [dialerError, setDialerError] = useState<string | null>(null);
-  const [completingFollowUpId, setCompletingFollowUpId] = useState<number | null>(null);
+  const [completingFollowUpId, setCompletingFollowUpId] = useState<
+    number | null
+  >(null);
 
   const loadLeadAndActivity = useCallback(
     async (isPullRefresh = false) => {
@@ -105,7 +128,12 @@ export default function LeadDetailsScreen() {
           fetchMyFollowUps(
             { lead_id: numericId, status: 'PENDING', page: 1, page_size: 10 },
             { enrichLeadPhones: false }
-          ).catch(() => ({ count: 0, next: null, previous: null, results: [] })),
+          ).catch(() => ({
+            count: 0,
+            next: null,
+            previous: null,
+            results: [],
+          })),
           fetchMyCallHistory({ lead_id: numericId, page: 1, page_size: 5 }).catch(
             () => ({ count: 0, next: null, previous: null, results: [] })
           ),
@@ -115,7 +143,10 @@ export default function LeadDetailsScreen() {
         setPendingFollowUps(followUpsPage.results);
         setRecentCalls(callsPage.results);
       } catch (err) {
-        if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 404 || err.status === 403)
+        ) {
           setNotFound(true);
           setError(
             'This lead is no longer assigned to your account or has been archived.'
@@ -188,7 +219,12 @@ export default function LeadDetailsScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       {/* Top Navigation Bar */}
-      <View style={styles.headerBar}>
+      <View
+        style={[
+          styles.headerBar,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
         <AnimatedBackButton fallbackHref="/(tabs)/leads" />
         <View style={styles.headerTitleCol}>
           <Text style={styles.headerTitle} numberOfLines={1}>
@@ -233,7 +269,10 @@ export default function LeadDetailsScreen() {
         </View>
       ) : lead ? (
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingHorizontal: horizontalPadding },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -243,114 +282,186 @@ export default function LeadDetailsScreen() {
             />
           }
         >
-          {error ? (
-            <ErrorBanner
-              message={error}
-              actionLabel="Retry"
-              onAction={() => void loadLeadAndActivity(true)}
-            />
-          ) : null}
-
-          {dialerError ? (
-            <ErrorBanner
-              message={dialerError}
-              onDismiss={() => setDialerError(null)}
-            />
-          ) : null}
-
-          {dialerBanner ? (
-            <ErrorBanner
-              variant="info"
-              message={`Dialer opened for ${dialerBanner.phone}. Opening the dialer does not automatically log a call — tap "Log Call Outcome" once your call finishes.`}
-              actionLabel="Log Outcome"
-              onAction={() =>
-                router.push({
-                  pathname: '/log-call',
-                  params: {
-                    leadId: String(lead.id),
-                    leadName: lead.name,
-                    leadPhone: dialerBanner.phone,
-                    dialerOpenedAt: dialerBanner.openedAtIso,
-                  },
-                })
-              }
-              onDismiss={() => setDialerBanner(null)}
-            />
-          ) : null}
-
-          {/* Lead Identity & Primary Calling Actions Card */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTopRow}>
-              <Text style={styles.leadName} selectable>
-                {lead.name}
-              </Text>
-              <LeadStatusBadge status={lead.status} />
-            </View>
-            <Text style={styles.leadPrimaryPhone} selectable>
-              {lead.phone}
-            </Text>
-            {lead.course_interest ? (
-              <View style={styles.courseTag}>
-                <Text style={styles.courseTagText}>{lead.course_interest}</Text>
-              </View>
+          <View
+            style={[
+              styles.responsiveContainer,
+              { maxWidth: contentMaxWidth },
+            ]}
+          >
+            {error ? (
+              <ErrorBanner
+                message={error}
+                actionLabel="Retry"
+                onAction={() => void loadLeadAndActivity(true)}
+              />
             ) : null}
 
-            {/* Primary Click-to-Call Button */}
-            <View style={styles.callActionsBlock}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Call ${lead.name} at ${lead.phone}`}
-                onPress={() => void handleClickToCall(lead.phone)}
-                style={({ pressed }) => [
-                  styles.callButton,
-                  pressed && styles.buttonPressed,
-                ]}
-              >
-                <Text style={styles.callButtonText}>
-                  Call {lead.phone || 'Lead'}
+            {dialerError ? (
+              <ErrorBanner
+                message={dialerError}
+                onDismiss={() => setDialerError(null)}
+              />
+            ) : null}
+
+            {dialerBanner ? (
+              <ErrorBanner
+                variant="info"
+                message={`Dialer opened for ${dialerBanner.phone}. Opening the dialer does not automatically log a call — tap "Log Call Outcome" once your call finishes.`}
+                actionLabel="Log Outcome"
+                onAction={() =>
+                  router.push({
+                    pathname: '/log-call',
+                    params: {
+                      leadId: String(lead.id),
+                      leadName: lead.name,
+                      leadPhone: dialerBanner.phone,
+                      dialerOpenedAt: dialerBanner.openedAtIso,
+                    },
+                  })
+                }
+                onDismiss={() => setDialerBanner(null)}
+              />
+            ) : null}
+
+            {/* Lead Identity & Primary Calling Actions Card */}
+            <View style={styles.heroCard}>
+              <View style={styles.heroTopRow}>
+                <View style={styles.heroAvatar}>
+                  <Text style={styles.heroAvatarText}>
+                    {getInitials(lead.name)}
+                  </Text>
+                </View>
+                <View style={styles.heroTitleCol}>
+                  <Text style={styles.leadName} selectable>
+                    {lead.name}
+                  </Text>
+                  <Text
+                    style={styles.leadPrimaryPhone}
+                    numberOfLines={1}
+                    selectable
+                  >
+                    {lead.phone}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.heroBadgesRow}>
+                <LeadStatusBadge status={lead.status} />
+                {lead.course_interest ? (
+                  <View style={styles.courseTag}>
+                    <Text style={styles.courseTagText}>
+                      {lead.course_interest}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              {/* Activity Counter Strip */}
+              <View style={styles.activityStrip}>
+                <View style={styles.activityStripItem}>
+                  <Text style={styles.activityStripValue}>
+                    {pendingFollowUps.length}
+                  </Text>
+                  <Text style={styles.activityStripLabel}>
+                    Pending Follow-Ups
+                  </Text>
+                </View>
+                <View style={styles.activityStripDivider} />
+                <View style={styles.activityStripItem}>
+                  <Text style={styles.activityStripValue}>
+                    {recentCalls.length}
+                  </Text>
+                  <Text style={styles.activityStripLabel}>Recent Calls</Text>
+                </View>
+              </View>
+
+              {/* Primary Click-to-Call Button */}
+              <View style={styles.callActionsBlock}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Call ${lead.name} at ${lead.phone}`}
+                  onPress={() => void handleClickToCall(lead.phone)}
+                  style={({ pressed }) => [
+                    styles.callButton,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Text style={styles.callButtonText}>
+                    ✆ Call {lead.phone || 'Lead'}
+                  </Text>
+                </Pressable>
+
+                {lead.alternate_phone ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Call alternate number ${lead.alternate_phone}`}
+                    onPress={() => void handleClickToCall(lead.alternate_phone)}
+                    style={({ pressed }) => [
+                      styles.altCallButton,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <Text style={styles.altCallButtonText}>
+                      Call Alternate ({lead.alternate_phone})
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                <View style={styles.workflowActionsRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.push({
+                        pathname: '/log-call',
+                        params: {
+                          leadId: String(lead.id),
+                          leadName: lead.name,
+                          leadPhone: lead.phone,
+                          dialerOpenedAt: dialerBanner?.openedAtIso,
+                        },
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.workflowPrimaryBtn,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <Text style={styles.workflowPrimaryBtnText}>
+                      Log Call Outcome
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.push({
+                        pathname: '/schedule-followup',
+                        params: {
+                          mode: 'create',
+                          leadId: String(lead.id),
+                          leadName: lead.name,
+                        },
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.workflowSecondaryBtn,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <Text style={styles.workflowSecondaryBtnText}>
+                      Schedule Follow-Up
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+
+            {/* Pending Follow-Ups for This Lead */}
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>
+                  Pending Follow-Ups ({pendingFollowUps.length})
                 </Text>
-              </Pressable>
-
-              {lead.alternate_phone ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Call alternate number ${lead.alternate_phone}`}
-                  onPress={() => void handleClickToCall(lead.alternate_phone)}
-                  style={({ pressed }) => [
-                    styles.altCallButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Text style={styles.altCallButtonText}>
-                    Call Alternate ({lead.alternate_phone})
-                  </Text>
-                </Pressable>
-              ) : null}
-
-              <View style={styles.workflowActionsRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() =>
-                    router.push({
-                      pathname: '/log-call',
-                      params: {
-                        leadId: String(lead.id),
-                        leadName: lead.name,
-                        leadPhone: lead.phone,
-                        dialerOpenedAt: dialerBanner?.openedAtIso,
-                      },
-                    })
-                  }
-                  style={({ pressed }) => [
-                    styles.workflowPrimaryBtn,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Text style={styles.workflowPrimaryBtnText}>
-                    Log Call Outcome
-                  </Text>
-                </Pressable>
-
                 <Pressable
                   accessibilityRole="button"
                   onPress={() =>
@@ -363,190 +474,167 @@ export default function LeadDetailsScreen() {
                       },
                     })
                   }
-                  style={({ pressed }) => [
-                    styles.workflowSecondaryBtn,
-                    pressed && styles.buttonPressed,
-                  ]}
                 >
-                  <Text style={styles.workflowSecondaryBtnText}>
-                    Schedule Follow-Up
-                  </Text>
+                  <Text style={styles.sectionActionLink}>+ Add</Text>
                 </Pressable>
               </View>
+
+              {pendingFollowUps.length === 0 ? (
+                <Text style={styles.emptySectionText}>
+                  No pending follow-ups scheduled for this lead.
+                </Text>
+              ) : (
+                <View style={styles.subList}>
+                  {pendingFollowUps.map((fu) => (
+                    <View key={fu.id} style={styles.subCard}>
+                      <Text style={styles.subCardTitle}>
+                        Due: {formatDateTime(fu.scheduled_at)}
+                      </Text>
+                      {fu.notes ? (
+                        <Text style={styles.subCardNotes}>{fu.notes}</Text>
+                      ) : null}
+                      <View style={styles.subCardActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() =>
+                            router.push({
+                              pathname: '/schedule-followup',
+                              params: {
+                                mode: 'reschedule',
+                                followUpId: String(fu.id),
+                                leadId: String(lead.id),
+                                leadName: lead.name,
+                                initialScheduledAt: fu.scheduled_at,
+                                initialNotes: fu.notes,
+                              },
+                            })
+                          }
+                          style={styles.miniActionBtn}
+                        >
+                          <Text style={styles.miniActionBtnText}>
+                            Reschedule
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={completingFollowUpId === fu.id}
+                          onPress={() => handleCompleteFollowUp(fu)}
+                          style={styles.miniCompleteBtn}
+                        >
+                          <Text style={styles.miniCompleteBtnText}>
+                            {completingFollowUpId === fu.id
+                              ? 'Saving…'
+                              : 'Complete'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
-          </View>
 
-          {/* Pending Follow-Ups for This Lead */}
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>
-                Pending Follow-Ups ({pendingFollowUps.length})
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  router.push({
-                    pathname: '/schedule-followup',
-                    params: {
-                      mode: 'create',
-                      leadId: String(lead.id),
-                      leadName: lead.name,
-                    },
-                  })
-                }
-              >
-                <Text style={styles.sectionActionLink}>+ Add</Text>
-              </Pressable>
-            </View>
+            {/* Recent Call History for This Lead */}
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>
+                  Recent Calls with This Lead
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push('/(tabs)/history')}
+                >
+                  <Text style={styles.sectionActionLink}>All Calls ›</Text>
+                </Pressable>
+              </View>
 
-            {pendingFollowUps.length === 0 ? (
-              <Text style={styles.emptySectionText}>
-                No pending follow-ups scheduled for this lead.
-              </Text>
-            ) : (
-              <View style={styles.subList}>
-                {pendingFollowUps.map((fu) => (
-                  <View key={fu.id} style={styles.subCard}>
-                    <Text style={styles.subCardTitle}>
-                      Due: {formatDateTime(fu.scheduled_at)}
-                    </Text>
-                    {fu.notes ? (
-                      <Text style={styles.subCardNotes}>{fu.notes}</Text>
-                    ) : null}
-                    <View style={styles.subCardActions}>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() =>
-                          router.push({
-                            pathname: '/schedule-followup',
-                            params: {
-                              mode: 'reschedule',
-                              followUpId: String(fu.id),
-                              leadId: String(lead.id),
-                              leadName: lead.name,
-                              initialScheduledAt: fu.scheduled_at,
-                              initialNotes: fu.notes,
-                            },
-                          })
-                        }
-                        style={styles.miniActionBtn}
-                      >
-                        <Text style={styles.miniActionBtnText}>Reschedule</Text>
-                      </Pressable>
-
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={completingFollowUpId === fu.id}
-                        onPress={() => handleCompleteFollowUp(fu)}
-                        style={styles.miniCompleteBtn}
-                      >
-                        <Text style={styles.miniCompleteBtnText}>
-                          {completingFollowUpId === fu.id
-                            ? 'Saving…'
-                            : 'Complete'}
+              {recentCalls.length === 0 ? (
+                <Text style={styles.emptySectionText}>
+                  No calls logged by you for this lead yet.
+                </Text>
+              ) : (
+                <View style={styles.subList}>
+                  {recentCalls.map((call) => (
+                    <View key={call.id} style={styles.subCard}>
+                      <View style={styles.callRowTop}>
+                        <Text style={styles.callOutcomeText}>
+                          {call.outcome_label_snapshot ||
+                            call.outcome_code_snapshot}
                         </Text>
-                      </Pressable>
+                        <Text style={styles.callDurationText}>
+                          {formatDurationSeconds(call.duration_seconds)}
+                        </Text>
+                      </View>
+                      <Text style={styles.callDateText}>
+                        {formatDateTime(call.started_at)}
+                      </Text>
+                      {call.employee_notes ? (
+                        <Text style={styles.subCardNotes}>
+                          {call.employee_notes}
+                        </Text>
+                      ) : null}
                     </View>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-
-          {/* Recent Call History for This Lead */}
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Recent Calls with This Lead</Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(tabs)/history')}
-              >
-                <Text style={styles.sectionActionLink}>All Calls ›</Text>
-              </Pressable>
+                  ))}
+                </View>
+              )}
             </View>
 
-            {recentCalls.length === 0 ? (
-              <Text style={styles.emptySectionText}>
-                No calls logged by you for this lead yet.
+            {/* Contact & Course Information */}
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>Contact & Course Details</Text>
+              <DetailField
+                label="Primary Phone"
+                value={lead.phone}
+                colors={colors}
+              />
+              <DetailField
+                label="Alternate Phone"
+                value={lead.alternate_phone || 'Not provided'}
+                colors={colors}
+              />
+              <DetailField
+                label="Email Address"
+                value={lead.email || 'Not provided'}
+                colors={colors}
+              />
+              <DetailField
+                label="Course / Service Interest"
+                value={lead.course_interest || 'Not specified'}
+                colors={colors}
+                isLast
+              />
+            </View>
+
+            {/* Enquiry Details */}
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>Enquiry Details</Text>
+              <Text style={styles.enquiryBody} selectable>
+                {lead.enquiry_details?.trim() ||
+                  'No additional enquiry details were recorded for this lead.'}
               </Text>
-            ) : (
-              <View style={styles.subList}>
-                {recentCalls.map((call) => (
-                  <View key={call.id} style={styles.subCard}>
-                    <View style={styles.callRowTop}>
-                      <Text style={styles.callOutcomeText}>
-                        {call.outcome_label_snapshot || call.outcome_code_snapshot}
-                      </Text>
-                      <Text style={styles.callDurationText}>
-                        {formatDurationSeconds(call.duration_seconds)}
-                      </Text>
-                    </View>
-                    <Text style={styles.callDateText}>
-                      {formatDateTime(call.started_at)}
-                    </Text>
-                    {call.employee_notes ? (
-                      <Text style={styles.subCardNotes}>
-                        {call.employee_notes}
-                      </Text>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
+            </View>
 
-          {/* Contact & Course Information */}
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Contact & Course Details</Text>
-            <DetailField
-              label="Primary Phone"
-              value={lead.phone}
-              colors={colors}
-            />
-            <DetailField
-              label="Alternate Phone"
-              value={lead.alternate_phone || 'Not provided'}
-              colors={colors}
-            />
-            <DetailField
-              label="Email Address"
-              value={lead.email || 'Not provided'}
-              colors={colors}
-            />
-            <DetailField
-              label="Course / Service Interest"
-              value={lead.course_interest || 'Not specified'}
-              colors={colors}
-            />
-          </View>
-
-          {/* Enquiry Details */}
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Enquiry Details</Text>
-            <Text style={styles.enquiryBody} selectable>
-              {lead.enquiry_details?.trim() ||
-                'No additional enquiry details were recorded for this lead.'}
-            </Text>
-          </View>
-
-          {/* Record Metadata */}
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Record Timestamps</Text>
-            <DetailField
-              label="Lead ID"
-              value={`#${lead.id}`}
-              colors={colors}
-            />
-            <DetailField
-              label="Created"
-              value={formatDateTime(lead.created_at)}
-              colors={colors}
-            />
-            <DetailField
-              label="Last Updated"
-              value={formatDateTime(lead.updated_at)}
-              colors={colors}
-            />
+            {/* Record Metadata */}
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>Record Timestamps</Text>
+              <DetailField
+                label="Lead ID"
+                value={`#${lead.id}`}
+                colors={colors}
+              />
+              <DetailField
+                label="Created"
+                value={formatDateTime(lead.created_at)}
+                colors={colors}
+              />
+              <DetailField
+                label="Last Updated"
+                value={formatDateTime(lead.updated_at)}
+                colors={colors}
+                isLast
+              />
+            </View>
           </View>
         </ScrollView>
       ) : null}
@@ -564,7 +652,6 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 18,
       paddingVertical: 12,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
@@ -589,14 +676,17 @@ const createStyles = (colors: AppColors) =>
       width: 40,
     },
     scrollContent: {
-      paddingHorizontal: 18,
       paddingTop: 16,
       paddingBottom: 32,
+    },
+    responsiveContainer: {
+      width: '100%',
+      alignSelf: 'center',
       gap: 16,
     },
     heroCard: {
       backgroundColor: colors.surface,
-      borderRadius: 16,
+      borderRadius: 18,
       padding: 18,
       borderWidth: 1,
       borderColor: colors.border,
@@ -604,33 +694,82 @@ const createStyles = (colors: AppColors) =>
     heroTopRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      justifyContent: 'space-between',
       gap: 12,
     },
-    leadName: {
+    heroAvatar: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: colors.primaryDark,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    heroAvatarText: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: '#FFFFFF',
+    },
+    heroTitleCol: {
       flex: 1,
-      fontSize: 21,
+    },
+    leadName: {
+      fontSize: 19,
       fontWeight: '800',
       color: colors.text,
     },
     leadPrimaryPhone: {
-      fontSize: 16,
+      fontSize: 15.5,
       fontWeight: '700',
       color: colors.primary,
-      marginTop: 8,
+      marginTop: 4,
+      fontVariant: ['tabular-nums'],
+    },
+    heroBadgesRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 12,
     },
     courseTag: {
-      alignSelf: 'flex-start',
-      marginTop: 10,
       backgroundColor: colors.surfaceMuted,
       paddingHorizontal: 12,
       paddingVertical: 5,
       borderRadius: 8,
     },
     courseTagText: {
-      fontSize: 13,
+      fontSize: 12.5,
       fontWeight: '600',
       color: colors.secondary,
+    },
+    activityStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: 12,
+      marginTop: 14,
+      paddingVertical: 10,
+    },
+    activityStripItem: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    activityStripDivider: {
+      width: 1,
+      height: 28,
+      backgroundColor: colors.border,
+    },
+    activityStripValue: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: colors.text,
+      fontVariant: ['tabular-nums'],
+    },
+    activityStripLabel: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: colors.muted,
+      marginTop: 2,
     },
     callActionsBlock: {
       marginTop: 16,
@@ -791,6 +930,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 12.5,
       fontWeight: '700',
       color: colors.secondary,
+      fontVariant: ['tabular-nums'],
     },
     callDateText: {
       fontSize: 12,

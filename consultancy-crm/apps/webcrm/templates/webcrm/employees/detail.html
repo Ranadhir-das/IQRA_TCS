@@ -92,6 +92,47 @@
   </div>
 {% endif %}
 
+<!-- Separate Monthly Peer Appreciation Summary (Not Merged with Call/Lead Productivity) -->
+{% if peer_appreciation %}
+  <div class="card mb-4">
+    <div class="card-header">
+      <div class="card-header-title">
+        <span>Monthly Peer Appreciation (Collaboration &amp; Support)</span>
+        <span class="crm-mono-tag">Cycle: {{ peer_appreciation.month }}</span>
+      </div>
+      <a href="{% url 'webcrm:peer-appreciation-list' %}?employee_id={{ employee.id }}" class="btn btn-sm btn-outline-primary">
+        Inspect peer ratings
+      </a>
+    </div>
+    <div class="card-body">
+      <div class="row">
+        <div class="col-md-6">
+          <div class="small text-muted">Current review cycle ({{ peer_appreciation.month_label }})</div>
+          <div class="fw-semibold mt-1">
+            {% if peer_appreciation.current_review_count > 0 %}
+              <span class="badge bg-info">{{ peer_appreciation.current_average_score|floatformat:2 }} / 10</span>
+              <span class="text-secondary ms-2">{{ peer_appreciation.current_review_count }} colleague review{{ peer_appreciation.current_review_count|pluralize }}</span>
+            {% else %}
+              <span class="text-muted">No peer ratings received for {{ peer_appreciation.month_label }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="small text-muted">All-time peer appreciation aggregate</div>
+          <div class="fw-semibold mt-1">
+            {% if peer_appreciation.all_time_review_count > 0 %}
+              <span class="badge bg-secondary">{{ peer_appreciation.all_time_average_score|floatformat:2 }} / 10</span>
+              <span class="text-secondary ms-2">{{ peer_appreciation.all_time_review_count }} total review{{ peer_appreciation.all_time_review_count|pluralize }}</span>
+            {% else %}
+              <span class="text-muted">No historical peer ratings yet</span>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endif %}
+
 <div class="row mb-4">
   <!-- Edit Employee Profile -->
   <div class="col-lg-7">

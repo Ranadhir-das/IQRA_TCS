@@ -109,12 +109,20 @@
             <span class="crm-nav-label">Employees</span>
           </a>
         </li>
+        <li class="crm-nav-item">
+          <a href="{% url 'webcrm:peer-appreciation-list' %}"
+             class="crm-nav-link {% if active_nav == 'peer_appreciation' %}active{% endif %}"
+             title="Peer Appreciation">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="users" %}</span>
+            <span class="crm-nav-label">Peer Appreciation</span>
+          </a>
+        </li>
       </ul>
     </div>
 
-    <!-- 5. Analytics -->
+    <!-- 5. Analytics & System -->
     <div class="crm-nav-group">
-      <div class="crm-nav-group-label">Analytics</div>
+      <div class="crm-nav-group-label">Analytics &amp; App</div>
       <ul class="crm-nav">
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:reports-hub' %}"
@@ -122,6 +130,14 @@
              title="Reports">
             <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="bar-chart-3" %}</span>
             <span class="crm-nav-label">Reports</span>
+          </a>
+        </li>
+        <li class="crm-nav-item">
+          <a href="{% url 'webcrm:app-release-list' %}"
+             class="crm-nav-link {% if active_nav == 'app_releases' %}active{% endif %}"
+             title="Caller App Updates">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="smartphone" %}</span>
+            <span class="crm-nav-label">App Updates</span>
           </a>
         </li>
       </ul>

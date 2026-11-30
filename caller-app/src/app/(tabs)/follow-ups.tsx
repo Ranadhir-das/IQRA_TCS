@@ -26,8 +26,10 @@ import {
   fetchMyFollowUps,
   getFollowUpTimingCategory,
 } from '../../services/followUps.ts';
+import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
 import type { EmployeeFollowUp, FollowUpListQueryParams } from '../../types/index.ts';
-import { formatDateTime } from '../../utils/format.ts';
+import { formatDateTime, getInitials } from '../../utils/format.ts';
+import { useResponsiveLayout } from '../../utils/responsive.ts';
 
 type FollowUpBucketFilter =
   | 'ALL_PENDING'
@@ -74,6 +76,8 @@ export default function MyFollowUpsScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
   const params = useLocalSearchParams<{ bucket?: string }>();
+  const { horizontalPadding, contentMaxWidth, isCompact } =
+    useResponsiveLayout();
 
   const [bucket, setBucket] = useState<FollowUpBucketFilter>(() => {
     const incoming = params.bucket?.toUpperCase() as FollowUpBucketFilter;
@@ -114,29 +118,12 @@ export default function MyFollowUpsScreen() {
 
   const loadSummaryCounts = useCallback(async () => {
     try {
-      const [pendingRes, todayRes, overdueRes, upcomingRes] = await Promise.all([
-        fetchMyFollowUps(
-          { status: 'PENDING', page: 1, page_size: 1 },
-          { enrichLeadPhones: false }
-        ),
-        fetchMyFollowUps(
-          { due_state: 'today', page: 1, page_size: 1 },
-          { enrichLeadPhones: false }
-        ),
-        fetchMyFollowUps(
-          { due_state: 'overdue', page: 1, page_size: 1 },
-          { enrichLeadPhones: false }
-        ),
-        fetchMyFollowUps(
-          { due_state: 'upcoming', page: 1, page_size: 1 },
-          { enrichLeadPhones: false }
-        ),
-      ]);
+      const summary = await fetchEmployeeWorkspaceSummary();
       setSummaryCounts({
-        pending: pendingRes.count,
-        today: todayRes.count,
-        overdue: overdueRes.count,
-        upcoming: upcomingRes.count,
+        pending: summary.follow_ups.pending_count,
+        today: summary.follow_ups.today_count,
+        overdue: summary.follow_ups.overdue_count,
+        upcoming: summary.follow_ups.upcoming_count,
       });
     } catch {
       // Summary count errors are surfaced by the primary list request.
@@ -312,274 +299,317 @@ export default function MyFollowUpsScreen() {
     }
   };
 
-  const renderTimingBadge = (item: EmployeeFollowUp) => {
+  const getTimingMeta = (item: EmployeeFollowUp) => {
     const category = getFollowUpTimingCategory(item);
-    const meta = (() => {
-      switch (category) {
-        case 'overdue':
-          return {
-            label: 'OVERDUE',
-            bg: colors.dangerSoft,
-            fg: colors.danger,
-          };
-        case 'today':
-          return {
-            label: 'DUE TODAY',
-            bg: colors.warningSoft,
-            fg: colors.warning,
-          };
-        case 'completed':
-          return {
-            label: 'COMPLETED',
-            bg: colors.successSoft,
-            fg: colors.success,
-          };
-        case 'cancelled':
-          return {
-            label: 'CANCELLED',
-            bg: colors.neutralSoft,
-            fg: colors.neutral,
-          };
-        default:
-          return {
-            label: 'UPCOMING',
-            bg: colors.infoSoft,
-            fg: colors.info,
-          };
-      }
-    })();
-
-    return (
-      <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
-        <Text style={[styles.statusBadgeText, { color: meta.fg }]}>
-          {meta.label}
-        </Text>
-      </View>
-    );
+    switch (category) {
+      case 'overdue':
+        return {
+          label: 'OVERDUE',
+          bg: colors.dangerSoft,
+          fg: colors.danger,
+        };
+      case 'today':
+        return {
+          label: 'DUE TODAY',
+          bg: colors.warningSoft,
+          fg: colors.warning,
+        };
+      case 'completed':
+        return {
+          label: 'COMPLETED',
+          bg: colors.successSoft,
+          fg: colors.success,
+        };
+      case 'cancelled':
+        return {
+          label: 'CANCELLED',
+          bg: colors.neutralSoft,
+          fg: colors.neutral,
+        };
+      default:
+        return {
+          label: 'UPCOMING',
+          bg: colors.infoSoft,
+          fg: colors.info,
+        };
+    }
   };
 
   const renderFollowUpItem = ({ item }: { item: EmployeeFollowUp }) => {
     const isBusy = busyFollowUpId === item.id;
     const isPending = item.status === 'PENDING';
+    const meta = getTimingMeta(item);
 
     return (
       <View style={styles.card}>
-        <View style={styles.cardHeaderRow}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({
-                pathname: '/lead-details',
-                params: { id: String(item.lead_id) },
-              })
-            }
-            style={{ flex: 1 }}
-          >
-            <Text style={styles.leadName} numberOfLines={1}>
-              {item.lead_name || `Lead #${item.lead_id}`}
-            </Text>
-            <Text style={styles.leadPhone}>
-              {item.lead_phone || `Tap to view Lead #${item.lead_id} phone`}
-            </Text>
-          </Pressable>
-          {renderTimingBadge(item)}
-        </View>
-
-        <View style={styles.scheduleRow}>
-          <Text style={styles.scheduleLabel}>Scheduled:</Text>
-          <Text style={styles.scheduleValue}>
-            {formatDateTime(item.scheduled_at)}
-          </Text>
-        </View>
-
-        {item.call_id ? (
-          <Text style={styles.linkedCallText}>
-            Linked to Call #{item.call_id}
-          </Text>
-        ) : null}
-
-        {item.notes ? (
-          <Text style={styles.notesText}>{item.notes}</Text>
-        ) : null}
-
-        <View style={styles.actionsRow}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({
-                pathname: '/lead-details',
-                params: { id: String(item.lead_id) },
-              })
-            }
-            style={styles.secondarySmallBtn}
-          >
-            <Text style={styles.secondarySmallBtnText}>Open Lead</Text>
-          </Pressable>
-
-          {item.lead_phone ? (
+        <View style={[styles.leftUrgencyStripe, { backgroundColor: meta.fg }]} />
+        <View style={styles.cardInner}>
+          <View style={styles.cardHeaderRow}>
+            <View style={styles.avatarBadge}>
+              <Text style={styles.avatarBadgeText}>
+                {getInitials(item.lead_name)}
+              </Text>
+            </View>
             <Pressable
               accessibilityRole="button"
-              onPress={() => void handleDialLead(item)}
-              style={styles.callSmallBtn}
+              onPress={() =>
+                router.push({
+                  pathname: '/lead-details',
+                  params: { id: String(item.lead_id) },
+                })
+              }
+              style={{ flex: 1 }}
             >
-              <Text style={styles.callSmallBtnText}>Call</Text>
+              <Text style={styles.leadName} numberOfLines={2}>
+                {item.lead_name || `Lead #${item.lead_id}`}
+              </Text>
+              <Text style={styles.leadPhone}>
+                {item.lead_phone || `Tap to view Lead #${item.lead_id} phone`}
+              </Text>
             </Pressable>
+
+            <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
+              <View style={[styles.statusDot, { backgroundColor: meta.fg }]} />
+              <Text style={[styles.statusBadgeText, { color: meta.fg }]}>
+                {meta.label}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.schedulePillRow}>
+            <View style={styles.schedulePill}>
+              <Text style={styles.scheduleLabel}>◷ Scheduled:</Text>
+              <Text style={styles.scheduleValue}>
+                {formatDateTime(item.scheduled_at)}
+              </Text>
+            </View>
+            {item.call_id ? (
+              <Text style={styles.linkedCallText}>
+                Call #{item.call_id}
+              </Text>
+            ) : null}
+          </View>
+
+          {item.notes ? (
+            <Text style={styles.notesText}>{item.notes}</Text>
           ) : null}
 
-          {isPending ? (
-            <>
-              <Pressable
-                accessibilityRole="button"
-                disabled={isBusy}
-                onPress={() =>
-                  router.push({
-                    pathname: '/schedule-followup',
-                    params: {
-                      mode: 'reschedule',
-                      followUpId: String(item.id),
-                      leadId: String(item.lead_id),
-                      leadName: item.lead_name,
-                      initialScheduledAt: item.scheduled_at,
-                      initialNotes: item.notes,
-                    },
-                  })
-                }
-                style={styles.secondarySmallBtn}
-              >
-                <Text style={styles.secondarySmallBtnText}>Reschedule</Text>
-              </Pressable>
+          <View style={styles.actionsRow}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({
+                  pathname: '/lead-details',
+                  params: { id: String(item.lead_id) },
+                })
+              }
+              style={styles.secondarySmallBtn}
+            >
+              <Text style={styles.secondarySmallBtnText}>Open Lead</Text>
+            </Pressable>
 
+            {item.lead_phone ? (
               <Pressable
                 accessibilityRole="button"
-                disabled={isBusy}
-                onPress={() => handleCompleteFollowUp(item)}
-                style={styles.completeSmallBtn}
+                onPress={() => void handleDialLead(item)}
+                style={styles.callSmallBtn}
               >
-                {isBusy ? (
-                  <ActivityIndicator size="small" color={colors.success} />
-                ) : (
-                  <Text style={styles.completeSmallBtnText}>Complete</Text>
-                )}
+                <Text style={styles.callSmallBtnText}>Call</Text>
               </Pressable>
+            ) : null}
 
-              <Pressable
-                accessibilityRole="button"
-                disabled={isBusy}
-                onPress={() => {
-                  setCancelTarget(item);
-                  setCancelReason('');
-                }}
-                style={styles.cancelSmallBtn}
-              >
-                <Text style={styles.cancelSmallBtnText}>Cancel</Text>
-              </Pressable>
-            </>
-          ) : null}
+            {isPending ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isBusy}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/schedule-followup',
+                      params: {
+                        mode: 'reschedule',
+                        followUpId: String(item.id),
+                        leadId: String(item.lead_id),
+                        leadName: item.lead_name,
+                        initialScheduledAt: item.scheduled_at,
+                        initialNotes: item.notes,
+                      },
+                    })
+                  }
+                  style={styles.secondarySmallBtn}
+                >
+                  <Text style={styles.secondarySmallBtnText}>Reschedule</Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isBusy}
+                  onPress={() => handleCompleteFollowUp(item)}
+                  style={styles.completeSmallBtn}
+                >
+                  {isBusy ? (
+                    <ActivityIndicator size="small" color={colors.success} />
+                  ) : (
+                    <Text style={styles.completeSmallBtnText}>Complete</Text>
+                  )}
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isBusy}
+                  onPress={() => {
+                    setCancelTarget(item);
+                    setCancelReason('');
+                  }}
+                  style={styles.cancelSmallBtn}
+                >
+                  <Text style={styles.cancelSmallBtnText}>Cancel</Text>
+                </Pressable>
+              </>
+            ) : null}
+          </View>
         </View>
       </View>
     );
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.headerBlock}>
-        <Text style={styles.screenTitle}>My Follow-Ups</Text>
-
-        {/* Summary Strip */}
-        <View style={styles.summaryStrip}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setBucket('OVERDUE')}
-            style={[
-              styles.summaryTile,
-              bucket === 'OVERDUE' && styles.summaryTileActive,
-            ]}
-          >
-            <Text style={[styles.summaryNumber, { color: colors.danger }]}>
-              {summaryCounts.overdue}
-            </Text>
-            <Text style={styles.summaryLabel}>Overdue</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setBucket('TODAY')}
-            style={[
-              styles.summaryTile,
-              bucket === 'TODAY' && styles.summaryTileActive,
-            ]}
-          >
-            <Text style={[styles.summaryNumber, { color: colors.warning }]}>
-              {summaryCounts.today}
-            </Text>
-            <Text style={styles.summaryLabel}>Today</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setBucket('UPCOMING')}
-            style={[
-              styles.summaryTile,
-              bucket === 'UPCOMING' && styles.summaryTileActive,
-            ]}
-          >
-            <Text style={[styles.summaryNumber, { color: colors.primary }]}>
-              {summaryCounts.upcoming}
-            </Text>
-            <Text style={styles.summaryLabel}>Upcoming</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setBucket('ALL_PENDING')}
-            style={[
-              styles.summaryTile,
-              bucket === 'ALL_PENDING' && styles.summaryTileActive,
-            ]}
-          >
-            <Text style={styles.summaryNumber}>{summaryCounts.pending}</Text>
-            <Text style={styles.summaryLabel}>All Pending</Text>
-          </Pressable>
-        </View>
-
-        {/* Filter Chips */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterChipsRow}
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <View
+        style={[
+          styles.headerBlock,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+      >
+        <View
+          style={[
+            styles.responsiveInner,
+            { maxWidth: contentMaxWidth },
+          ]}
         >
-          {BUCKET_FILTERS.map((f) => {
-            const selected = bucket === f.id;
-            return (
-              <Pressable
-                key={f.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => {
-                  setActionSuccess(null);
-                  setBucket(f.id);
-                }}
-                style={[
-                  styles.filterChip,
-                  selected && styles.filterChipSelected,
-                ]}
-              >
-                <Text
+          <View style={styles.titleRow}>
+            <Text
+              style={[
+                styles.screenTitle,
+                isCompact && styles.screenTitleCompact,
+              ]}
+            >
+              My Follow-Ups
+            </Text>
+            <Text style={styles.subtitleCount}>
+              {summaryCounts.pending} pending
+            </Text>
+          </View>
+
+          {/* Summary Strip */}
+          <View style={styles.summaryStrip}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setBucket('OVERDUE')}
+              style={[
+                styles.summaryTile,
+                bucket === 'OVERDUE' && styles.summaryTileActive,
+              ]}
+            >
+              <Text style={[styles.summaryNumber, { color: colors.danger }]}>
+                {summaryCounts.overdue}
+              </Text>
+              <Text style={styles.summaryLabel} numberOfLines={1}>
+                Overdue
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setBucket('TODAY')}
+              style={[
+                styles.summaryTile,
+                bucket === 'TODAY' && styles.summaryTileActive,
+              ]}
+            >
+              <Text style={[styles.summaryNumber, { color: colors.warning }]}>
+                {summaryCounts.today}
+              </Text>
+              <Text style={styles.summaryLabel} numberOfLines={1}>
+                Today
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setBucket('UPCOMING')}
+              style={[
+                styles.summaryTile,
+                bucket === 'UPCOMING' && styles.summaryTileActive,
+              ]}
+            >
+              <Text style={[styles.summaryNumber, { color: colors.primary }]}>
+                {summaryCounts.upcoming}
+              </Text>
+              <Text style={styles.summaryLabel} numberOfLines={1}>
+                Upcoming
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setBucket('ALL_PENDING')}
+              style={[
+                styles.summaryTile,
+                bucket === 'ALL_PENDING' && styles.summaryTileActive,
+              ]}
+            >
+              <Text style={styles.summaryNumber}>{summaryCounts.pending}</Text>
+              <Text style={styles.summaryLabel} numberOfLines={1}>
+                All Pending
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Filter Chips */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChipsRow}
+          >
+            {BUCKET_FILTERS.map((f) => {
+              const selected = bucket === f.id;
+              return (
+                <Pressable
+                  key={f.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setActionSuccess(null);
+                    setBucket(f.id);
+                  }}
                   style={[
-                    styles.filterChipText,
-                    selected && styles.filterChipTextSelected,
+                    styles.filterChip,
+                    selected && styles.filterChipSelected,
                   ]}
                 >
-                  {f.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      selected && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    {f.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
       </View>
 
       {actionSuccess ? (
-        <View style={styles.bannerWrap}>
+        <View
+          style={[
+            styles.bannerWrap,
+            { paddingHorizontal: horizontalPadding },
+          ]}
+        >
           <ErrorBanner
             variant="success"
             message={actionSuccess}
@@ -589,7 +619,12 @@ export default function MyFollowUpsScreen() {
       ) : null}
 
       {error ? (
-        <View style={styles.bannerWrap}>
+        <View
+          style={[
+            styles.bannerWrap,
+            { paddingHorizontal: horizontalPadding },
+          ]}
+        >
           <ErrorBanner
             message={error}
             actionLabel="Retry"
@@ -608,9 +643,15 @@ export default function MyFollowUpsScreen() {
           data={items}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderFollowUpItem}
-          contentContainerStyle={
-            items.length === 0 ? styles.emptyListContent : styles.listContent
-          }
+          contentContainerStyle={[
+            items.length === 0 ? styles.emptyListContent : styles.listContent,
+            {
+              paddingHorizontal: horizontalPadding,
+              maxWidth: contentMaxWidth + horizontalPadding * 2,
+              width: '100%',
+              alignSelf: 'center',
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -712,18 +753,35 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.background,
     },
     headerBlock: {
-      paddingHorizontal: 18,
       paddingTop: 12,
       paddingBottom: 10,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
       backgroundColor: colors.background,
     },
+    responsiveInner: {
+      width: '100%',
+      alignSelf: 'center',
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      marginBottom: 12,
+    },
     screenTitle: {
       fontSize: 22,
       fontWeight: '800',
       color: colors.text,
-      marginBottom: 12,
+    },
+    screenTitleCompact: {
+      fontSize: 19,
+    },
+    subtitleCount: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primary,
+      fontVariant: ['tabular-nums'],
     },
     summaryStrip: {
       flexDirection: 'row',
@@ -734,8 +792,8 @@ const createStyles = (colors: AppColors) =>
       flex: 1,
       backgroundColor: colors.surface,
       borderRadius: 12,
-      paddingVertical: 9,
-      paddingHorizontal: 8,
+      paddingVertical: 10,
+      paddingHorizontal: 6,
       alignItems: 'center',
       borderWidth: 1,
       borderColor: colors.border,
@@ -748,6 +806,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 18,
       fontWeight: '800',
       color: colors.text,
+      fontVariant: ['tabular-nums'],
     },
     summaryLabel: {
       fontSize: 11,
@@ -782,26 +841,31 @@ const createStyles = (colors: AppColors) =>
       fontWeight: '700',
     },
     bannerWrap: {
-      paddingHorizontal: 18,
       paddingTop: 12,
     },
     listContent: {
-      paddingHorizontal: 18,
       paddingTop: 14,
-      paddingBottom: 28,
+      paddingBottom: 112,
       gap: 12,
     },
     emptyListContent: {
       flexGrow: 1,
-      paddingHorizontal: 18,
       justifyContent: 'center',
     },
     card: {
       backgroundColor: colors.surface,
       borderRadius: 16,
-      padding: 16,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
+      flexDirection: 'row',
+    },
+    leftUrgencyStripe: {
+      width: 4,
+    },
+    cardInner: {
+      flex: 1,
+      padding: 15,
     },
     cardHeaderRow: {
       flexDirection: 'row',
@@ -809,8 +873,22 @@ const createStyles = (colors: AppColors) =>
       justifyContent: 'space-between',
       gap: 10,
     },
+    avatarBadge: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: colors.accentSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 1,
+    },
+    avatarBadgeText: {
+      fontSize: 13.5,
+      fontWeight: '800',
+      color: colors.primary,
+    },
     leadName: {
-      fontSize: 16.5,
+      fontSize: 16,
       fontWeight: '700',
       color: colors.text,
     },
@@ -818,43 +896,63 @@ const createStyles = (colors: AppColors) =>
       fontSize: 13.5,
       fontWeight: '600',
       color: colors.primary,
-      marginTop: 3,
+      marginTop: 2,
+      fontVariant: ['tabular-nums'],
     },
     statusBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       paddingHorizontal: 9,
       paddingVertical: 4,
       borderRadius: 999,
+    },
+    statusDot: {
+      width: 5.5,
+      height: 5.5,
+      borderRadius: 2.75,
     },
     statusBadgeText: {
       fontSize: 10.5,
       fontWeight: '800',
       letterSpacing: 0.4,
     },
-    scheduleRow: {
+    schedulePillRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 10,
+    },
+    schedulePill: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      marginTop: 10,
+      backgroundColor: colors.surfaceMuted,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
     },
     scheduleLabel: {
-      fontSize: 12.5,
+      fontSize: 12,
       fontWeight: '600',
       color: colors.muted,
     },
     scheduleValue: {
-      fontSize: 13.5,
+      fontSize: 13,
       fontWeight: '700',
       color: colors.secondary,
     },
     linkedCallText: {
-      fontSize: 12,
+      fontSize: 11.5,
+      fontWeight: '600',
       color: colors.muted,
-      marginTop: 4,
     },
     notesText: {
-      marginTop: 8,
-      fontSize: 13.5,
-      lineHeight: 19,
+      marginTop: 10,
+      fontSize: 13,
+      lineHeight: 18,
       color: colors.secondary,
       backgroundColor: colors.surfaceMuted,
       paddingHorizontal: 10,
@@ -963,6 +1061,9 @@ const createStyles = (colors: AppColors) =>
       padding: 20,
       borderWidth: 1,
       borderColor: colors.border,
+      maxWidth: 480,
+      width: '100%',
+      alignSelf: 'center',
     },
     modalTitle: {
       fontSize: 18,

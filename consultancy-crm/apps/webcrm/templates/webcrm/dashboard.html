@@ -28,37 +28,92 @@
   </div>
 </div>
 
-<!-- Reporting Period & Employee Filter Bar -->
-<div class="card mb-4">
+<!-- Reporting Period, Quick Presets & Employee Filter Bar -->
+<div class="card mb-4 crm-analytics-filter-card">
   <div class="card-body">
-    <form method="get" action="{% url 'webcrm:dashboard' %}"
+    <form id="dashboard-filter-form"
+          method="get" action="{% url 'webcrm:dashboard' %}"
           hx-get="{% url 'webcrm:dashboard' %}"
           hx-target="#dashboard-content"
-          hx-push-url="true"
-          class="row align-items-end">
-      <div class="col-md-3">
-        <label for="filter-date-from" class="form-label">Period start (IST)</label>
-        <input type="date" id="filter-date-from" name="date_from" class="form-control" value="{{ selected_date_from }}">
-      </div>
-      <div class="col-md-3">
-        <label for="filter-date-to" class="form-label">Period end (IST)</label>
-        <input type="date" id="filter-date-to" name="date_to" class="form-control" value="{{ selected_date_to }}">
-      </div>
-      <div class="col-md-4">
-        <label for="filter-employee" class="form-label">Employee scope</label>
-        <select id="filter-employee" name="employee_id" class="form-select">
-          <option value="">All employees (organization-wide)</option>
-          {% for emp in employees %}
-            <option value="{{ emp.id }}" {% if selected_employee_id == emp.id %}selected{% endif %}>
-              {{ emp.username }} — {{ emp.get_full_name|default:emp.username }}{% if not emp.is_active %} (Inactive){% endif %}
-            </option>
+          hx-push-url="true">
+      <div class="crm-filter-presets-bar mb-3">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="crm-preset-label">
+            {% include "webcrm/partials/icon.html" with name="calendar-clock" size="14" %}
+            <span>Quick range:</span>
+          </span>
+          {% for preset in analytics.presets %}
+            <button type="button"
+                    class="crm-preset-pill {% if preset.is_active %}is-active{% endif %}"
+                    data-date-preset="{{ preset.key }}"
+                    data-date-from="{{ preset.date_from }}"
+                    data-date-to="{{ preset.date_to }}">
+              {{ preset.label }}
+            </button>
           {% endfor %}
-        </select>
+        </div>
+        <div class="crm-quick-exports d-flex flex-wrap align-items-center gap-2">
+          <span class="crm-preset-label">Quick export:</span>
+          <a href="{% url 'webcrm:reports-export' %}?report_type=employee_performance&amp;export_format=csv&amp;date_from={{ selected_date_from }}&amp;date_to={{ selected_date_to }}{% if selected_employee_id %}&amp;employee_id={{ selected_employee_id }}{% endif %}"
+             data-export-base="{% url 'webcrm:reports-export' %}"
+             data-report-type="employee_performance"
+             data-export-format="csv"
+             class="crm-export-chip" title="Download Employee Performance CSV">
+            {% include "webcrm/partials/icon.html" with name="download" size="12" %}
+            <span>Team CSV</span>
+          </a>
+          <a href="{% url 'webcrm:reports-export' %}?report_type=calls&amp;export_format=xlsx&amp;date_from={{ selected_date_from }}&amp;date_to={{ selected_date_to }}{% if selected_employee_id %}&amp;employee_id={{ selected_employee_id }}{% endif %}"
+             data-export-base="{% url 'webcrm:reports-export' %}"
+             data-report-type="calls"
+             data-export-format="xlsx"
+             class="crm-export-chip crm-export-chip--teal" title="Download Calls Audit XLSX">
+            {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="12" %}
+            <span>Calls XLSX</span>
+          </a>
+          <a href="{% url 'webcrm:reports-export' %}?report_type=leads&amp;export_format=csv&amp;date_from={{ selected_date_from }}&amp;date_to={{ selected_date_to }}{% if selected_employee_id %}&amp;employee_id={{ selected_employee_id }}{% endif %}"
+             data-export-base="{% url 'webcrm:reports-export' %}"
+             data-report-type="leads"
+             data-export-format="csv"
+             class="crm-export-chip" title="Download Leads Summary CSV">
+            {% include "webcrm/partials/icon.html" with name="download" size="12" %}
+            <span>Leads CSV</span>
+          </a>
+          <a href="{% url 'webcrm:reports-export' %}?report_type=followups&amp;export_format=xlsx&amp;date_from={{ selected_date_from }}&amp;date_to={{ selected_date_to }}{% if selected_employee_id %}&amp;employee_id={{ selected_employee_id }}{% endif %}"
+             data-export-base="{% url 'webcrm:reports-export' %}"
+             data-report-type="followups"
+             data-export-format="xlsx"
+             class="crm-export-chip crm-export-chip--teal" title="Download Follow-Ups XLSX">
+            {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="12" %}
+            <span>Follow-ups XLSX</span>
+          </a>
+        </div>
       </div>
-      <div class="col-md-2">
-        <div class="d-flex gap-2">
-          <button type="submit" class="btn btn-primary">Apply</button>
-          <a href="{% url 'webcrm:dashboard' %}" class="btn btn-outline-secondary">Reset</a>
+
+      <div class="row align-items-end">
+        <div class="col-md-3">
+          <label for="filter-date-from" class="form-label">Period start (IST)</label>
+          <input type="date" id="filter-date-from" name="date_from" class="form-control" value="{{ selected_date_from }}">
+        </div>
+        <div class="col-md-3">
+          <label for="filter-date-to" class="form-label">Period end (IST)</label>
+          <input type="date" id="filter-date-to" name="date_to" class="form-control" value="{{ selected_date_to }}">
+        </div>
+        <div class="col-md-4">
+          <label for="filter-employee" class="form-label">Employee scope</label>
+          <select id="filter-employee" name="employee_id" class="form-select">
+            <option value="">All employees (organization-wide)</option>
+            {% for emp in employees %}
+              <option value="{{ emp.id }}" {% if selected_employee_id == emp.id %}selected{% endif %}>
+                {{ emp.username }} — {{ emp.get_full_name|default:emp.username }}{% if not emp.is_active %} (Inactive){% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">Apply</button>
+            <a href="{% url 'webcrm:dashboard' %}" class="btn btn-outline-secondary">Reset</a>
+          </div>
         </div>
       </div>
     </form>

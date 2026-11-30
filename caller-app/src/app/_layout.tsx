@@ -8,9 +8,12 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { AppUpdateModal } from '../components/AppUpdateModal.tsx';
+import { PeerAppreciationModal } from '../components/PeerAppreciationModal.tsx';
 import { APP_NAME, APP_SUBTITLE } from '../constants/config.ts';
 import { AppThemeProvider, useAppTheme } from '../context/AppThemeContext.tsx';
 import { AuthProvider, useAuth } from '../context/AuthContext.tsx';
+import { AutoDialerProvider } from '../context/AutoDialerContext.tsx';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -98,8 +101,12 @@ function RootNavigator() {
           <Stack.Screen name="log-call" />
           <Stack.Screen name="schedule-followup" />
           <Stack.Screen name="change-password" />
+          <Stack.Screen name="auto-dialer" />
+          <Stack.Screen name="peer-appreciation" />
         </Stack.Protected>
       </Stack>
+      {isEmployeeAuthenticated ? <PeerAppreciationModal /> : null}
+      {isEmployeeAuthenticated ? <AppUpdateModal /> : null}
     </>
   );
 }
@@ -111,7 +118,9 @@ function ThemedApp() {
     <>
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       <AuthProvider>
-        <RootNavigator />
+        <AutoDialerProvider>
+          <RootNavigator />
+        </AutoDialerProvider>
       </AuthProvider>
     </>
   );

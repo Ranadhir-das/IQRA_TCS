@@ -153,3 +153,45 @@ class LeadImportUploadForm(forms.Form):
         initial=StagedLeadImport.DuplicatePolicy.SKIP,
         widget=forms.Select(attrs={"class": "form-select"}),
     )
+
+
+class AppReleaseUploadForm(forms.Form):
+    """Upload form for publishing a signed Android Caller App APK release."""
+
+    apk_file = forms.FileField(
+        widget=forms.ClearableFileInput(
+            attrs={"class": "form-control", "accept": ".apk,application/vnd.android.package-archive"}
+        )
+    )
+    minimum_version_code = forms.IntegerField(
+        min_value=1,
+        required=False,
+        initial=1,
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "min": "1",
+                "placeholder": "1",
+            }
+        ),
+    )
+    mandatory = forms.BooleanField(
+        required=False,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+    publish_now = forms.BooleanField(
+        required=False,
+        initial=True,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+    release_notes = forms.CharField(
+        required=False,
+        max_length=10000,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 4,
+                "placeholder": "One highlight per line (shown inside the app's Update screen)",
+            }
+        ),
+    )

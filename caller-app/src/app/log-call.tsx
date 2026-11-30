@@ -14,7 +14,9 @@ import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { KeyboardAwareContainer } from '../components/KeyboardAwareContainer.tsx';
 import type { AppColors } from '../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../context/AppThemeContext.tsx';
+import { useAutoDialer } from '../context/AutoDialerContext.tsx';
 import { ApiError } from '../services/api.ts';
+import { calculateDetectedCallDurationAndTimestamps } from '../services/autoDialer.ts';
 import {
   MAX_CALL_DURATION_SECONDS,
   MAX_EMPLOYEE_NOTES_LENGTH,
@@ -24,7 +26,11 @@ import {
 } from '../services/calls.ts';
 import type { CallOutcome, CallSubmissionResponse } from '../types/index.ts';
 import { formatDateTime, formatDurationSeconds } from '../utils/format.ts';
-import { IdempotentOperationCoordinator } from '../utils/idempotency.ts';
+import {
+  IdempotentOperationCoordinator,
+  generateIdempotencyKey,
+  isValidUuid,
+} from '../utils/idempotency.ts';
 
 const DURATION_PRESETS: { label: string; seconds: number }[] = [
   { label: '0s (Not Connected)', seconds: 0 },
@@ -39,42 +45,157 @@ const DURATION_PRESETS: { label: string; seconds: number }[] = [
 export default function LogCallScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
+  const {
+    session: dialerSession,
+    saveDraftProgress,
+    completeCallForDraft,
+    pauseSession,
+    abandonCurrentDraft,
+  } = useAutoDialer();
+
   const params = useLocalSearchParams<{
     leadId?: string;
     leadName?: string;
     leadPhone?: string;
     dialerOpenedAt?: string;
+    fromAutoDialer?: string;
+    clientEventId?: string;
+    suggestedDurationSeconds?: string;
   }>();
 
-  const leadId = Number(params.leadId ?? 0);
-  const leadName = params.leadName || (leadId ? `Lead #${leadId}` : 'Lead');
-  const leadPhone = params.leadPhone || '';
+  const activeDraft = dialerSession?.activeAttemptDraft ?? null;
+  const paramLeadId = Number(params.leadId ?? 0);
+  const leadId =
+    paramLeadId > 0
+      ? paramLeadId
+      : activeDraft?.leadId
+        ? activeDraft.leadId
+        : 0;
+
+  const hasMatchingDraft = Boolean(activeDraft && activeDraft.leadId === leadId);
+
+  const isFromAutoDialer =
+    params.fromAutoDialer === '1' || hasMatchingDraft;
+
+  const leadName =
+    params.leadName ||
+    (hasMatchingDraft ? activeDraft?.leadName : '') ||
+    (leadId ? `Lead #${leadId}` : 'Lead');
+  const leadPhone =
+    params.leadPhone ||
+    (hasMatchingDraft ? activeDraft?.normalizedPhone : '') ||
+    '';
+  const dialerOpenedAt =
+    params.dialerOpenedAt ||
+    (hasMatchingDraft ? activeDraft?.dialerOpenedAtIso : '');
+
+  const detectedDurationSeconds =
+    hasMatchingDraft &&
+    typeof activeDraft?.detectedDurationSeconds === 'number' &&
+    Number.isFinite(activeDraft.detectedDurationSeconds) &&
+    activeDraft.detectedDurationSeconds >= 0
+      ? Math.min(
+          MAX_CALL_DURATION_SECONDS,
+          Math.floor(activeDraft.detectedDurationSeconds)
+        )
+      : null;
+
+  const hasDetectedDuration = detectedDurationSeconds !== null;
+  const isAmbiguousDetection =
+    hasMatchingDraft &&
+    (activeDraft?.durationSource === 'AMBIGUOUS_FALLBACK' ||
+      Boolean(activeDraft?.interruptedByIncomingCall));
+
+  const detectionFailureReason = hasMatchingDraft
+    ? activeDraft?.detectionFailureReason ?? null
+    : null;
+
+  const initialManualSeconds = (() => {
+    if (
+      hasMatchingDraft &&
+      typeof activeDraft?.confirmedDurationSeconds === 'number' &&
+      activeDraft.confirmedDurationSeconds >= 0
+    ) {
+      return activeDraft.confirmedDurationSeconds;
+    }
+    if (hasDetectedDuration) {
+      return detectedDurationSeconds;
+    }
+    return 0;
+  })();
+
+  const [isManualOverrideActive, setIsManualOverrideActive] = useState<boolean>(
+    () =>
+      !hasDetectedDuration ||
+      isAmbiguousDetection ||
+      activeDraft?.durationSource === 'MANUAL_CORRECTION'
+  );
 
   const [outcomes, setOutcomes] = useState<CallOutcome[]>([]);
   const [loadingOutcomes, setLoadingOutcomes] = useState(true);
   const [outcomesError, setOutcomesError] = useState<string | null>(null);
 
-  const [selectedOutcomeCode, setSelectedOutcomeCode] = useState<string>('');
-  const [durationMinutes, setDurationMinutes] = useState<string>('1');
-  const [durationSecondsPart, setDurationSecondsPart] = useState<string>('0');
-  const [employeeNotes, setEmployeeNotes] = useState<string>('');
+  const [selectedOutcomeCode, setSelectedOutcomeCode] = useState<string>(
+    hasMatchingDraft && activeDraft?.selectedOutcomeCode
+      ? activeDraft.selectedOutcomeCode
+      : ''
+  );
+  const [durationMinutes, setDurationMinutes] = useState<string>(
+    String(Math.floor(initialManualSeconds / 60))
+  );
+  const [durationSecondsPart, setDurationSecondsPart] = useState<string>(
+    String(initialManualSeconds % 60)
+  );
+  const [employeeNotes, setEmployeeNotes] = useState<string>(
+    hasMatchingDraft && activeDraft?.employeeNotes
+      ? activeDraft.employeeNotes
+      : ''
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isConflictError, setIsConflictError] = useState(false);
+  const [isUnavailableLeadError, setIsUnavailableLeadError] = useState(false);
   const [submittedCall, setSubmittedCall] = useState<{
     call: CallSubmissionResponse;
     created: boolean;
+    wasAutoDetected?: boolean;
   } | null>(null);
 
-  // Coordinator preserves the exact UUID `client_event_id` and frozen `(started_at, ended_at)`
-  // across retries of the same logical submission.
   const coordinatorRef = useRef(
     new IdempotentOperationCoordinator<{
       started_at: string;
       ended_at: string;
     }>()
   );
+  const draftHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (draftHydratedRef.current) return;
+    if (activeDraft && activeDraft.leadId === leadId) {
+      draftHydratedRef.current = true;
+      if (activeDraft.selectedOutcomeCode && !selectedOutcomeCode) {
+        setSelectedOutcomeCode(activeDraft.selectedOutcomeCode);
+      }
+      if (activeDraft.employeeNotes && !employeeNotes) {
+        setEmployeeNotes(activeDraft.employeeNotes);
+      }
+      const sec =
+        activeDraft.confirmedDurationSeconds ??
+        activeDraft.detectedDurationSeconds;
+      if (typeof sec === 'number' && sec >= 0) {
+        setDurationMinutes(String(Math.floor(sec / 60)));
+        setDurationSecondsPart(String(sec % 60));
+      }
+      if (
+        typeof activeDraft.detectedDurationSeconds === 'number' &&
+        activeDraft.durationSource === 'DETECTED_CALL_STATE' &&
+        !activeDraft.interruptedByIncomingCall
+      ) {
+        setIsManualOverrideActive(false);
+      }
+    }
+  }, [activeDraft, leadId, selectedOutcomeCode, employeeNotes]);
 
   const loadOutcomes = useCallback(async () => {
     setLoadingOutcomes(true);
@@ -99,7 +220,7 @@ export default function LogCallScreen() {
 
   const parsedMinutes = Number(durationMinutes || '0');
   const parsedSeconds = Number(durationSecondsPart || '0');
-  const totalDurationSeconds =
+  const manualTotalSeconds =
     Number.isInteger(parsedMinutes) &&
     parsedMinutes >= 0 &&
     Number.isInteger(parsedSeconds) &&
@@ -107,6 +228,11 @@ export default function LogCallScreen() {
     parsedSeconds < 60
       ? parsedMinutes * 60 + parsedSeconds
       : -1;
+
+  const effectiveDurationSeconds =
+    hasDetectedDuration && !isManualOverrideActive
+      ? detectedDurationSeconds
+      : manualTotalSeconds;
 
   const applyDurationPreset = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -116,6 +242,19 @@ export default function LogCallScreen() {
     setSubmitError(null);
   };
 
+  const handleEnableManualOverride = () => {
+    if (hasDetectedDuration) {
+      applyDurationPreset(detectedDurationSeconds);
+    }
+    setIsManualOverrideActive(true);
+  };
+
+  const handleRestoreDetectedDuration = () => {
+    if (!hasDetectedDuration) return;
+    applyDurationPreset(detectedDurationSeconds);
+    setIsManualOverrideActive(false);
+  };
+
   const handleSubmit = async (forceNewKey = false) => {
     if (submitting || coordinatorRef.current.isSubmitting()) {
       return;
@@ -123,9 +262,12 @@ export default function LogCallScreen() {
 
     setSubmitError(null);
     setIsConflictError(false);
+    setIsUnavailableLeadError(false);
 
     if (!Number.isInteger(leadId) || leadId <= 0) {
-      setSubmitError('Invalid lead ID. Please return to the lead screen and try again.');
+      setSubmitError(
+        'Invalid lead ID. Please return to the lead screen and try again.'
+      );
       return;
     }
 
@@ -135,8 +277,8 @@ export default function LogCallScreen() {
     }
 
     if (
-      totalDurationSeconds < 0 ||
-      totalDurationSeconds > MAX_CALL_DURATION_SECONDS
+      effectiveDurationSeconds < 0 ||
+      effectiveDurationSeconds > MAX_CALL_DURATION_SECONDS
     ) {
       setSubmitError(
         'Please enter a valid call duration (0–59 seconds and up to 24 hours total).'
@@ -159,42 +301,161 @@ export default function LogCallScreen() {
     const logicalSignature = JSON.stringify({
       leadId,
       outcomeCode: selectedOutcomeCode,
-      durationSeconds: totalDurationSeconds,
+      durationSeconds: effectiveDurationSeconds,
       notes: trimmedNotes,
     });
 
     setSubmitting(true);
     try {
-      const result = await coordinatorRef.current.execute(
-        logicalSignature,
-        async (clientEventId, timeWindow) => {
-          return submitCallOutcome({
-            lead_id: leadId,
-            client_event_id: clientEventId,
-            outcome_code: selectedOutcomeCode,
-            started_at: timeWindow.started_at,
-            ended_at: timeWindow.ended_at,
-            employee_notes: trimmedNotes,
-          });
-        },
-        () => computeCallTimestampsFromDuration(totalDurationSeconds)
-      );
+      const preferredDraftUuid =
+        !forceNewKey &&
+        ((params.clientEventId && isValidUuid(params.clientEventId)
+          ? params.clientEventId.trim().toLowerCase()
+          : null) ||
+          (hasMatchingDraft && activeDraft?.clientEventId
+            ? activeDraft.clientEventId
+            : null));
 
-      setSubmittedCall({
-        call: result.call,
-        created: result.created,
-      });
-    } catch (err) {
-      if (err instanceof ApiError && err.isConflict) {
-        setIsConflictError(true);
-        setSubmitError(
-          err.message ||
-            'This call submission conflicted with an earlier event ID. Tap "Submit as New Event" to log a fresh entry.'
+      if (hasMatchingDraft && activeDraft) {
+        const usingUnmodifiedDetectedDuration =
+          hasDetectedDuration &&
+          !isManualOverrideActive &&
+          effectiveDurationSeconds === detectedDurationSeconds &&
+          Boolean(activeDraft.offhookStartedAtIso) &&
+          Boolean(activeDraft.idleEndedAtIso);
+
+        const shouldResetFrozenWindow =
+          forceNewKey ||
+          activeDraft.confirmedDurationSeconds !== effectiveDurationSeconds ||
+          !activeDraft.frozenStartedAtIso ||
+          !activeDraft.frozenEndedAtIso;
+
+        const timeWindow = (() => {
+          if (!shouldResetFrozenWindow) {
+            return {
+              started_at: activeDraft.frozenStartedAtIso!,
+              ended_at: activeDraft.frozenEndedAtIso!,
+              duration_seconds: effectiveDurationSeconds,
+            };
+          }
+          if (
+            usingUnmodifiedDetectedDuration &&
+            activeDraft.offhookStartedAtIso &&
+            activeDraft.idleEndedAtIso
+          ) {
+            const detectedCalc = calculateDetectedCallDurationAndTimestamps({
+              offhookStartedAtIso: activeDraft.offhookStartedAtIso,
+              idleEndedAtIso: activeDraft.idleEndedAtIso,
+              offhookMonotonicMs: activeDraft.offhookMonotonicMs,
+              idleMonotonicMs: activeDraft.idleMonotonicMs,
+            });
+            return {
+              started_at: detectedCalc.startedAtIso,
+              ended_at: detectedCalc.endedAtIso,
+              duration_seconds: detectedCalc.detectedDurationSeconds,
+            };
+          }
+          const referenceEnd = activeDraft.idleEndedAtIso
+            ? new Date(activeDraft.idleEndedAtIso)
+            : new Date();
+          return computeCallTimestampsFromDuration(
+            effectiveDurationSeconds,
+            referenceEnd
+          );
+        })();
+
+        const eventIdToUse = preferredDraftUuid || generateIdempotencyKey();
+        const nextDurationSource = usingUnmodifiedDetectedDuration
+          ? 'DETECTED_CALL_STATE'
+          : hasDetectedDuration
+            ? 'MANUAL_CORRECTION'
+            : 'MANUAL_FALLBACK';
+
+        await saveDraftProgress({
+          selectedOutcomeCode,
+          confirmedDurationSeconds: effectiveDurationSeconds,
+          durationSource: nextDurationSource,
+          employeeNotes: trimmedNotes,
+          frozenStartedAtIso: timeWindow.started_at,
+          frozenEndedAtIso: timeWindow.ended_at,
+          lastError: null,
+        });
+
+        const result = await submitCallOutcome({
+          lead_id: leadId,
+          client_event_id: eventIdToUse,
+          outcome_code: selectedOutcomeCode,
+          started_at: timeWindow.started_at,
+          ended_at: timeWindow.ended_at,
+          employee_notes: trimmedNotes,
+        });
+
+        const wasAutoDetected =
+          hasDetectedDuration && !isManualOverrideActive;
+
+        await completeCallForDraft(leadId, eventIdToUse);
+
+        setSubmittedCall({
+          call: result.call,
+          created: result.created,
+          wasAutoDetected,
+        });
+      } else {
+        const result = await coordinatorRef.current.execute(
+          logicalSignature,
+          async (clientEventId, timeWindow) => {
+            const effectiveEventId = preferredDraftUuid || clientEventId;
+            return submitCallOutcome({
+              lead_id: leadId,
+              client_event_id: effectiveEventId,
+              outcome_code: selectedOutcomeCode,
+              started_at: timeWindow.started_at,
+              ended_at: timeWindow.ended_at,
+              employee_notes: trimmedNotes,
+            });
+          },
+          () => computeCallTimestampsFromDuration(effectiveDurationSeconds)
         );
+
+        if (isFromAutoDialer) {
+          await completeCallForDraft(
+            leadId,
+            preferredDraftUuid || result.call.client_event_id
+          );
+        }
+
+        setSubmittedCall({
+          call: result.call,
+          created: result.created,
+        });
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setIsUnavailableLeadError(true);
+        const msg =
+          'This lead is no longer assigned to your account or has been archived by an administrator. The call cannot be submitted.';
+        setSubmitError(msg);
+        if (hasMatchingDraft) {
+          await saveDraftProgress({ lastError: msg });
+        }
+      } else if (err instanceof ApiError && err.isConflict) {
+        setIsConflictError(true);
+        const msg =
+          err.message ||
+          'This call submission conflicted with an earlier event ID. Tap "Submit as New Event" to log a fresh entry.';
+        setSubmitError(msg);
+        if (hasMatchingDraft) {
+          await saveDraftProgress({ lastError: msg });
+        }
       } else if (err instanceof Error) {
         setSubmitError(err.message);
+        if (hasMatchingDraft) {
+          await saveDraftProgress({ lastError: err.message });
+        }
       } else {
-        setSubmitError('Could not submit call outcome. Your entry is preserved — tap Retry.');
+        setSubmitError(
+          'Could not submit call outcome. Your entry is preserved — tap Retry.'
+        );
       }
     } finally {
       setSubmitting(false);
@@ -206,7 +467,11 @@ export default function LogCallScreen() {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.headerBar}>
-          <AnimatedBackButton fallbackHref={`/lead-details?id=${leadId}`} />
+          <AnimatedBackButton
+            fallbackHref={
+              isFromAutoDialer ? '/auto-dialer' : `/lead-details?id=${leadId}`
+            }
+          />
           <Text style={styles.headerTitle}>Call Logged</Text>
           <View style={styles.headerSpacer} />
         </View>
@@ -237,7 +502,12 @@ export default function LogCallScreen() {
                 </Text>
               </View>
               <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Duration</Text>
+                <Text style={styles.summaryLabel}>
+                  {submittedCall.wasAutoDetected ||
+                  (hasDetectedDuration && !isManualOverrideActive)
+                    ? 'Detected Call Duration'
+                    : 'Recorded Call Duration'}
+                </Text>
                 <Text style={styles.summaryValue}>
                   {formatDurationSeconds(call.duration_seconds)}
                 </Text>
@@ -250,6 +520,42 @@ export default function LogCallScreen() {
               </View>
             </View>
 
+            {isFromAutoDialer ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Continue to Next Lead in Auto Dialer"
+                  onPress={() => router.navigate('/auto-dialer')}
+                  style={({ pressed }) => [
+                    styles.primaryButton,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Text style={styles.primaryButtonText}>
+                    Continue to Next Lead in Auto Dialer
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Pause Auto Dialer & Exit"
+                  onPress={() => {
+                    void pauseSession().then(() => {
+                      router.navigate('/(tabs)');
+                    });
+                  }}
+                  style={({ pressed }) => [
+                    styles.secondaryButton,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Text style={styles.secondaryButtonText}>
+                    Pause Auto Dialer & Exit
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+
             <Pressable
               accessibilityRole="button"
               onPress={() =>
@@ -260,34 +566,43 @@ export default function LogCallScreen() {
                     leadId: String(leadId),
                     leadName,
                     callId: String(call.id),
+                    ...(isFromAutoDialer ? { fromAutoDialer: '1' } : {}),
                   },
                 })
               }
               style={({ pressed }) => [
-                styles.primaryButton,
+                isFromAutoDialer ? styles.secondaryButton : styles.primaryButton,
                 pressed && styles.buttonPressed,
               ]}
             >
-              <Text style={styles.primaryButtonText}>
+              <Text
+                style={
+                  isFromAutoDialer
+                    ? styles.secondaryButtonText
+                    : styles.primaryButtonText
+                }
+              >
                 Schedule Follow-Up for This Call
               </Text>
             </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                router.replace({
-                  pathname: '/lead-details',
-                  params: { id: String(leadId) },
-                })
-              }
-              style={({ pressed }) => [
-                styles.secondaryButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Text style={styles.secondaryButtonText}>Done — Back to Lead</Text>
-            </Pressable>
+            {!isFromAutoDialer ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  router.replace({
+                    pathname: '/lead-details',
+                    params: { id: String(leadId) },
+                  })
+                }
+                style={({ pressed }) => [
+                  styles.secondaryButton,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Text style={styles.secondaryButtonText}>Done — Back to Lead</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
       </SafeAreaView>
@@ -297,10 +612,19 @@ export default function LogCallScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.headerBar}>
-        <AnimatedBackButton fallbackHref={`/lead-details?id=${leadId}`} />
+        <AnimatedBackButton
+          fallbackHref={
+            isFromAutoDialer ? '/auto-dialer' : `/lead-details?id=${leadId}`
+          }
+        />
         <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            Log Call Outcome
+          <Text
+            style={styles.headerTitle}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+          >
+            {isFromAutoDialer ? 'Auto Dialer · Log Call Outcome' : 'Log Call Outcome'}
           </Text>
           <Text style={styles.headerSubtitle} numberOfLines={1}>
             {leadName}
@@ -311,29 +635,249 @@ export default function LogCallScreen() {
       </View>
 
       <KeyboardAwareContainer contentContainerStyle={styles.scrollContent}>
-        {params.dialerOpenedAt ? (
-          <View style={styles.bannerWrap}>
-            <ErrorBanner
-              variant="info"
-              message={`Dialer opened at ${formatDateTime(params.dialerOpenedAt)}. Select the call outcome and confirm the call duration below.`}
-            />
-          </View>
-        ) : null}
-
         {submitError ? (
           <View style={styles.bannerWrap}>
             <ErrorBanner
               variant="error"
               message={submitError}
-              actionLabel={isConflictError ? 'Submit as New Event' : 'Retry'}
-              onAction={() => void handleSubmit(isConflictError)}
+              actionLabel={
+                isUnavailableLeadError
+                  ? 'Skip Unavailable Lead'
+                  : isConflictError
+                    ? 'Submit as New Event'
+                    : 'Retry'
+              }
+              onAction={() => {
+                if (isUnavailableLeadError) {
+                  void abandonCurrentDraft(
+                    'Lead reassigned or archived before call submission',
+                    true
+                  ).then(() => {
+                    router.navigate('/auto-dialer');
+                  });
+                } else {
+                  void handleSubmit(isConflictError);
+                }
+              }}
             />
           </View>
         ) : null}
 
-        {/* Step 1: Select Dynamic Call Outcome */}
+        {/* Step 1: Detected Call Duration OR Explicit Manual Duration Fallback */}
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>1. Select Call Outcome *</Text>
+          <View style={styles.durationHeaderRow}>
+            <Text style={styles.sectionTitle}>
+              {hasDetectedDuration && !isManualOverrideActive
+                ? '1. Detected Call Duration'
+                : hasDetectedDuration && isManualOverrideActive
+                  ? '1. Call Duration (Manual Correction)'
+                  : '1. Call Duration (Manual Fallback) *'}
+            </Text>
+            <View
+              style={[
+                styles.provenanceBadge,
+                hasDetectedDuration && !isManualOverrideActive
+                  ? styles.provenanceBadgeDetected
+                  : styles.provenanceBadgeManual,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.provenanceBadgeText,
+                  hasDetectedDuration && !isManualOverrideActive
+                    ? styles.provenanceBadgeTextDetected
+                    : styles.provenanceBadgeTextManual,
+                ]}
+              >
+                {hasDetectedDuration && !isManualOverrideActive
+                  ? 'AUTO-DETECTED'
+                  : hasDetectedDuration
+                    ? 'MANUAL OVERRIDE'
+                    : 'MANUAL ENTRY'}
+              </Text>
+            </View>
+          </View>
+
+          {hasDetectedDuration ? (
+            <>
+              <View style={styles.detectedHeroBox}>
+                <View style={styles.detectedMainRow}>
+                  <View style={styles.flexCol}>
+                    <Text style={styles.detectedLabel}>
+                      DETECTED CALL DURATION
+                    </Text>
+                    <Text style={styles.detectedValueText}>
+                      {formatDurationSeconds(detectedDurationSeconds)}
+                    </Text>
+                    <Text style={styles.detectedSubnote}>
+                      Measured from native Android call-state transitions (OFFHOOK → IDLE: dialing, active, or on hold).
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.timestampMetaBox}>
+                  {activeDraft?.offhookStartedAtIso ? (
+                    <View style={styles.timestampMetaRow}>
+                      <Text style={styles.timestampMetaLabel}>
+                        OFFHOOK Observed
+                      </Text>
+                      <Text style={styles.timestampMetaValue}>
+                        {formatDateTime(activeDraft.offhookStartedAtIso)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {activeDraft?.idleEndedAtIso ? (
+                    <View style={styles.timestampMetaRow}>
+                      <Text style={styles.timestampMetaLabel}>
+                        IDLE Observed
+                      </Text>
+                      <Text style={styles.timestampMetaValue}>
+                        {formatDateTime(activeDraft.idleEndedAtIso)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+
+              {isAmbiguousDetection && detectionFailureReason ? (
+                <View style={styles.fallbackReasonBox}>
+                  <Text style={styles.fallbackReasonTitle}>
+                    Employee Confirmation Requested
+                  </Text>
+                  <Text style={styles.fallbackReasonText}>
+                    {detectionFailureReason}
+                  </Text>
+                </View>
+              ) : null}
+
+              {!isManualOverrideActive ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Adjust or Correct Duration Manually"
+                  onPress={handleEnableManualOverride}
+                  style={({ pressed }) => [
+                    styles.manualOverrideToggleBtn,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Text style={styles.manualOverrideToggleText}>
+                    Need to adjust duration? Correct Manually
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Restore Detected Call Duration"
+                  onPress={handleRestoreDetectedDuration}
+                  style={({ pressed }) => [
+                    styles.manualOverrideToggleBtn,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Text style={styles.manualOverrideToggleText}>
+                    Restore Detected Call Duration (
+                    {formatDurationSeconds(detectedDurationSeconds)})
+                  </Text>
+                </Pressable>
+              )}
+            </>
+          ) : (
+            <View style={styles.fallbackReasonBox}>
+              <Text style={styles.fallbackReasonTitle}>
+                Why automatic duration detection was unavailable:
+              </Text>
+              <Text style={styles.fallbackReasonText}>
+                {detectionFailureReason ||
+                  (dialerOpenedAt
+                    ? `Call initiated at ${formatDateTime(dialerOpenedAt)} without native OFFHOOK → IDLE call-state events. Please enter the call duration manually below.`
+                    : 'This call outcome is being logged manually without an active Auto Dialer call-state session. Please select or enter the call duration below.')}
+              </Text>
+            </View>
+          )}
+
+          {/* Manual Duration Controls (Shown only as fallback or explicit override) */}
+          {!hasDetectedDuration || isManualOverrideActive ? (
+            <View style={styles.manualControlsWrap}>
+              <Text style={styles.sectionHint}>
+                Select a quick preset or enter minutes and seconds manually (use 0s if the call was not answered, busy, or unreachable).
+              </Text>
+
+              <View style={styles.presetsRow}>
+                {DURATION_PRESETS.map((preset) => {
+                  const selected = manualTotalSeconds === preset.seconds;
+                  return (
+                    <Pressable
+                      key={preset.label}
+                      accessibilityRole="button"
+                      disabled={submitting}
+                      onPress={() => applyDurationPreset(preset.seconds)}
+                      style={[
+                        styles.presetPill,
+                        selected && styles.presetPillSelected,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.presetPillText,
+                          selected && styles.presetPillTextSelected,
+                        ]}
+                      >
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.durationInputsRow}>
+                <View style={styles.durationFieldCol}>
+                  <Text style={styles.fieldLabel}>Minutes</Text>
+                  <TextInput
+                    value={durationMinutes}
+                    onChangeText={(val) => {
+                      setDurationMinutes(val.replace(/\D/g, '').slice(0, 4));
+                      setSubmitError(null);
+                    }}
+                    keyboardType="number-pad"
+                    editable={!submitting}
+                    placeholder="0"
+                    placeholderTextColor={colors.placeholder}
+                    style={styles.durationInput}
+                  />
+                </View>
+
+                <View style={styles.durationFieldCol}>
+                  <Text style={styles.fieldLabel}>Seconds (0–59)</Text>
+                  <TextInput
+                    value={durationSecondsPart}
+                    onChangeText={(val) => {
+                      setDurationSecondsPart(val.replace(/\D/g, '').slice(0, 2));
+                      setSubmitError(null);
+                    }}
+                    keyboardType="number-pad"
+                    editable={!submitting}
+                    placeholder="0"
+                    placeholderTextColor={colors.placeholder}
+                    style={styles.durationInput}
+                  />
+                </View>
+
+                <View style={styles.durationSummaryBox}>
+                  <Text style={styles.durationSummaryLabel}>Selected</Text>
+                  <Text style={styles.durationSummaryValue}>
+                    {manualTotalSeconds >= 0
+                      ? formatDurationSeconds(manualTotalSeconds)
+                      : 'Invalid'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Step 2: Select Dynamic Call Outcome */}
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>2. Select Call Outcome *</Text>
           <Text style={styles.sectionHint}>
             Outcomes are loaded dynamically from the IQRA TCS server.
           </Text>
@@ -396,87 +940,6 @@ export default function LogCallScreen() {
               })}
             </View>
           )}
-        </View>
-
-        {/* Step 2: Employee-Confirmed Call Duration */}
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>
-            2. Confirm Call Duration *
-          </Text>
-          <Text style={styles.sectionHint}>
-            Enter or select the actual connected call duration (use 0s if the call was
-            not answered, busy, or unreachable).
-          </Text>
-
-          <View style={styles.presetsRow}>
-            {DURATION_PRESETS.map((preset) => {
-              const selected = totalDurationSeconds === preset.seconds;
-              return (
-                <Pressable
-                  key={preset.label}
-                  accessibilityRole="button"
-                  disabled={submitting}
-                  onPress={() => applyDurationPreset(preset.seconds)}
-                  style={[
-                    styles.presetPill,
-                    selected && styles.presetPillSelected,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.presetPillText,
-                      selected && styles.presetPillTextSelected,
-                    ]}
-                  >
-                    {preset.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={styles.durationInputsRow}>
-            <View style={styles.durationFieldCol}>
-              <Text style={styles.fieldLabel}>Minutes</Text>
-              <TextInput
-                value={durationMinutes}
-                onChangeText={(val) => {
-                  setDurationMinutes(val.replace(/\D/g, '').slice(0, 4));
-                  setSubmitError(null);
-                }}
-                keyboardType="number-pad"
-                editable={!submitting}
-                placeholder="0"
-                placeholderTextColor={colors.placeholder}
-                style={styles.durationInput}
-              />
-            </View>
-
-            <View style={styles.durationFieldCol}>
-              <Text style={styles.fieldLabel}>Seconds (0–59)</Text>
-              <TextInput
-                value={durationSecondsPart}
-                onChangeText={(val) => {
-                  setDurationSecondsPart(val.replace(/\D/g, '').slice(0, 2));
-                  setSubmitError(null);
-                }}
-                keyboardType="number-pad"
-                editable={!submitting}
-                placeholder="0"
-                placeholderTextColor={colors.placeholder}
-                style={styles.durationInput}
-              />
-            </View>
-
-            <View style={styles.durationSummaryBox}>
-              <Text style={styles.durationSummaryLabel}>Total</Text>
-              <Text style={styles.durationSummaryValue}>
-                {totalDurationSeconds >= 0
-                  ? formatDurationSeconds(totalDurationSeconds)
-                  : 'Invalid'}
-              </Text>
-            </View>
-          </View>
         </View>
 
         {/* Step 3: Optional Employee Notes */}
@@ -544,7 +1007,7 @@ const createStyles = (colors: AppColors) =>
       paddingVertical: 12,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
-      backgroundColor: colors.background,
+      backgroundColor: colors.surface,
     },
     headerCenter: {
       flex: 1,
@@ -553,7 +1016,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerTitle: {
       fontSize: 17,
-      fontWeight: '700',
+      fontWeight: '800',
       color: colors.text,
     },
     headerSubtitle: {
@@ -567,6 +1030,7 @@ const createStyles = (colors: AppColors) =>
     scrollContent: {
       paddingHorizontal: 18,
       paddingVertical: 16,
+      paddingBottom: 32,
       gap: 16,
     },
     bannerWrap: {
@@ -578,11 +1042,137 @@ const createStyles = (colors: AppColors) =>
       padding: 16,
       borderWidth: 1,
       borderColor: colors.border,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.04,
+      shadowRadius: 6,
+      elevation: 1,
+    },
+    durationHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      marginBottom: 10,
+    },
+    provenanceBadge: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 999,
+    },
+    provenanceBadgeDetected: {
+      backgroundColor: colors.successSoft,
+    },
+    provenanceBadgeManual: {
+      backgroundColor: colors.warningSoft,
+    },
+    provenanceBadgeText: {
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.4,
+    },
+    provenanceBadgeTextDetected: {
+      color: colors.success,
+    },
+    provenanceBadgeTextManual: {
+      color: colors.warning,
+    },
+    detectedHeroBox: {
+      backgroundColor: colors.background,
+      borderRadius: 14,
+      padding: 14,
+      borderWidth: 1.5,
+      borderColor: colors.success,
+    },
+    detectedMainRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    flexCol: {
+      flex: 1,
+    },
+    detectedLabel: {
+      fontSize: 10.5,
+      fontWeight: '800',
+      color: colors.success,
+      letterSpacing: 0.6,
+    },
+    detectedValueText: {
+      fontSize: 28,
+      fontWeight: '900',
+      color: colors.text,
+      marginTop: 4,
+    },
+    detectedSubnote: {
+      fontSize: 12,
+      color: colors.muted,
+      marginTop: 4,
+      lineHeight: 17,
+    },
+    timestampMetaBox: {
+      marginTop: 12,
+      paddingTop: 10,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      gap: 6,
+    },
+    timestampMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    timestampMetaLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.muted,
+    },
+    timestampMetaValue: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.secondary,
+    },
+    fallbackReasonBox: {
+      marginTop: 8,
+      backgroundColor: colors.warningSoft,
+      borderRadius: 12,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.warning,
+    },
+    fallbackReasonTitle: {
+      fontSize: 12.5,
+      fontWeight: '800',
+      color: colors.warning,
+    },
+    fallbackReasonText: {
+      fontSize: 12.5,
+      color: colors.text,
+      marginTop: 3,
+      lineHeight: 18,
+    },
+    manualOverrideToggleBtn: {
+      marginTop: 10,
+      paddingVertical: 8,
+      alignItems: 'center',
+    },
+    manualOverrideToggleText: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    manualControlsWrap: {
+      marginTop: 12,
+      paddingTop: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
     },
     sectionTitle: {
       fontSize: 15.5,
-      fontWeight: '700',
+      fontWeight: '800',
       color: colors.text,
+      flex: 1,
     },
     sectionHint: {
       fontSize: 12.5,
@@ -757,6 +1347,7 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 16,
       alignItems: 'center',
       justifyContent: 'center',
+      minHeight: 46,
     },
     secondaryButtonText: {
       color: colors.text,

@@ -1,0 +1,269 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Download IQRA TCS Android App — iqracentral.com</title>
+  <link rel="icon" type="image/x-icon" href="{% static 'webcrm/images/favicon.ico' %}?v=20261117">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'webcrm/images/favicon-32x32.png' %}?v=20261117">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'webcrm/images/apple-touch-icon.png' %}?v=20261117">
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --text: #0f172a;
+      --muted: #526071;
+      --border: #e2e8f0;
+      --primary: #0284c7;
+      --primary-dark: #0369a1;
+      --primary-soft: #e0f2fe;
+      --success: #059669;
+      --success-soft: #ecfdf5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+    .dl-card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 28px 24px;
+      box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+    }
+    .brand-head {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+    .logo-ring {
+      width: 78px;
+      height: 78px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 16px rgba(2, 132, 199, 0.12);
+    }
+    .logo-ring img {
+      width: 66px;
+      height: 66px;
+      border-radius: 50%;
+      object-fit: contain;
+    }
+    .title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .official-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--success-soft);
+      color: var(--success);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 999px;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .meta-tile {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 10px;
+      text-align: center;
+    }
+    .meta-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .meta-value {
+      margin-top: 4px;
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+    }
+    .download-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      padding: 15px 18px;
+      border-radius: 14px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 16px;
+      font-weight: 800;
+      text-decoration: none;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .download-btn:hover { background: var(--primary-dark); }
+    .download-btn:active { transform: scale(0.99); }
+    .notes-box {
+      margin-top: 18px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .section-title {
+      margin: 0 0 8px 0;
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text);
+    }
+    .notes-list {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .steps-box {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+    .steps-list {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .steps-list strong { color: var(--text); }
+    .checksum {
+      margin-top: 14px;
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-all;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: var(--surface-muted);
+      border-radius: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+    }
+    .empty-state {
+      text-align: center;
+      padding: 20px 12px;
+      background: var(--surface-muted);
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .footer-note {
+      margin-top: 18px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .footer-note a {
+      color: var(--primary);
+      text-decoration: none;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <main class="dl-card">
+    <div class="brand-head">
+      <div class="logo-ring">
+        <img src="{% static 'webcrm/images/logo.png' %}?v=20261117" alt="IQRA TCS official logo">
+      </div>
+      <h1 class="title">IQRA TCS</h1>
+      <p class="subtitle">Official Employee Calling Workspace for Android</p>
+      {% if release %}
+        <span class="official-pill">&#10003; Verified Release &middot; iqracentral.com</span>
+      {% endif %}
+    </div>
+
+    {% if release %}
+      <div class="meta-grid">
+        <div class="meta-tile">
+          <div class="meta-label">Version</div>
+          <div class="meta-value">v{{ release.version_name }}</div>
+        </div>
+        <div class="meta-tile">
+          <div class="meta-label">Build</div>
+          <div class="meta-value">#{{ release.version_code }}</div>
+        </div>
+        <div class="meta-tile">
+          <div class="meta-label">Size</div>
+          <div class="meta-value">{{ release.file_size_mb }} MB</div>
+        </div>
+      </div>
+
+      <a href="{% url 'public-app-download-apk' %}" class="download-btn">
+        <span>Download Android App (.apk)</span>
+      </a>
+
+      {% if release.release_notes %}
+        <section class="notes-box">
+          <h2 class="section-title">What’s New in v{{ release.version_name }}</h2>
+          <ul class="notes-list">
+            {% for note in release.release_notes %}
+              <li>{{ note }}</li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
+
+      <section class="steps-box">
+        <h2 class="section-title">First-Time Installation Guide</h2>
+        <ol class="steps-list">
+          <li>Tap <strong>Download Android App (.apk)</strong> above on your Android phone (Android 7.0+).</li>
+          <li>Open the downloaded <code>IQRA-TCS-v{{ release.version_name }}.apk</code> file and allow installation from your browser if prompted.</li>
+          <li>Sign in with your IQRA TCS employee username and password. Future updates install automatically inside the app.</li>
+        </ol>
+      </section>
+
+      <div class="checksum">
+        SHA-256: {{ release.sha256 }}
+      </div>
+    {% else %}
+      <div class="empty-state">
+        No Android APK release is currently published. Please contact your IQRA TCS administrator.
+      </div>
+    {% endif %}
+
+    <div class="footer-note">
+      Administrator? <a href="{% url 'webcrm:login' %}">Sign in to IQRA TCS CRM</a>
+    </div>
+  </main>
+</body>
+</html>

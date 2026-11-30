@@ -1,7 +1,9 @@
 """Views for the IQRA TCS Admin Web CRM (/crm/)."""
 
+from datetime import timedelta
 import hashlib
 import ipaddress
+import math
 
 from django.conf import settings
 from django.contrib import messages
@@ -77,7 +79,7 @@ from apps.reports.services import (
     resolve_kolkata_period,
 )
 
-from .forms import AdminWebLoginForm, LeadForm, LeadImportUploadForm
+from .forms import AdminWebLoginForm, AppReleaseUploadForm, LeadForm, LeadImportUploadForm
 from .permissions import (
     crm_admin_required,
     is_authorized_crm_admin,
@@ -283,6 +285,335 @@ def logout_view(request):
 
 # ─── 2. Admin Dashboard ───────────────────────────────────────────────────────
 
+LEAD_STATUS_CHART_PALETTE = {
+    "NEW": {"label": "New", "color": "#2563eb", "soft": "#dbeafe"},
+    "CONTACTED": {"label": "Contacted", "color": "#0ea5e9", "soft": "#e0f2fe"},
+    "INTERESTED": {"label": "Interested", "color": "#0d9488", "soft": "#ccfbf1"},
+    "CONVERTED": {"label": "Converted", "color": "#16a34a", "soft": "#dcfce7"},
+    "NOT_INTERESTED": {"label": "Not interested", "color": "#f43f5e", "soft": "#ffe4e6"},
+}
+
+OUTCOME_PIE_COLORS = (
+    "#0ea5e9",  # Ocean Blue
+    "#10b981",  # Emerald
+    "#f59e0b",  # Amber Gold
+    "#6366f1",  # Indigo
+    "#ec4899",  # Rose Pink
+    "#14b8a6",  # Teal
+    "#f97316",  # Vivid Orange
+    "#8b5cf6",  # Violet
+)
+
+
+def _build_svg_donut_segments(items: list[dict], total: int, radius: float = 74.0) -> list[dict]:
+    """Compute stroke-dasharray / stroke-dashoffset segments for an SVG donut chart."""
+    circumference = 2.0 * math.pi * radius
+    cumulative_length = 0.0
+    enriched = []
+    for item in items:
+        count = int(item.get("count") or 0)
+        pct = round((count / total) * 100.0, 1) if total > 0 else 0.0
+        seg_len = (count / total) * circumference if total > 0 and count > 0 else 0.0
+        dash_offset = (circumference * 0.25) - cumulative_length
+        cumulative_length += seg_len
+        enriched.append(
+            {
+                **item,
+                "count": count,
+                "pct": pct,
+                "dash_array": f"{seg_len:.2f} {max(0.0, circumference - seg_len):.2f}",
+                "dash_offset": f"{dash_offset:.2f}",
+            }
+        )
+    return enriched
+
+
+def _build_svg_pie_slices(
+    items: list[dict],
+    total: int,
+    cx: float = 100.0,
+    cy: float = 100.0,
+    radius: float = 86.0,
+) -> list[dict]:
+    """Compute SVG wedge path strings (or full circle flag) for a true SVG pie chart."""
+    current_angle = -math.pi / 2.0
+    slices = []
+    non_zero_count = sum(1 for item in items if int(item.get("count") or 0) > 0)
+    for item in items:
+        count = int(item.get("count") or 0)
+        pct = round((count / total) * 100.0, 1) if total > 0 else 0.0
+        if total <= 0 or count <= 0:
+            slices.append({**item, "count": count, "pct": 0.0, "path_d": "", "is_full_circle": False})
+            continue
+        fraction = count / total
+        if non_zero_count == 1 or fraction >= 0.9999:
+            slices.append({**item, "count": count, "pct": 100.0, "path_d": "", "is_full_circle": True})
+            continue
+        angle_span = fraction * 2.0 * math.pi
+        end_angle = current_angle + angle_span
+        x1 = cx + radius * math.cos(current_angle)
+        y1 = cy + radius * math.sin(current_angle)
+        x2 = cx + radius * math.cos(end_angle)
+        y2 = cy + radius * math.sin(end_angle)
+        large_arc = 1 if fraction > 0.5 else 0
+        path_d = (
+            f"M {cx:.2f} {cy:.2f} "
+            f"L {x1:.2f} {y1:.2f} "
+            f"A {radius:.2f} {radius:.2f} 0 {large_arc} 1 {x2:.2f} {y2:.2f} Z"
+        )
+        current_angle = end_angle
+        slices.append(
+            {
+                **item,
+                "count": count,
+                "pct": pct,
+                "path_d": path_d,
+                "is_full_circle": False,
+            }
+        )
+    return slices
+
+
+def _format_duration_human(total_seconds: int | float) -> str:
+    seconds = max(0, int(round(total_seconds or 0)))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, rem_sec = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {rem_sec}s"
+    hours, rem_min = divmod(minutes, 60)
+    return f"{hours}h {rem_min}m"
+
+
+def _build_dashboard_analytics(
+    *,
+    summary: dict,
+    employee_performance: list,
+    period: dict,
+    selected_date_from: str,
+    selected_date_to: str,
+) -> dict:
+    """Build rich visual analytics models (donut, pie, bar charts, KPI rates, date presets)."""
+    today_date = period["today_midnight"].date()
+    presets = [
+        {
+            "key": "today",
+            "label": "Today",
+            "date_from": today_date.isoformat(),
+            "date_to": today_date.isoformat(),
+        },
+        {
+            "key": "7d",
+            "label": "Last 7 days",
+            "date_from": (today_date - timedelta(days=6)).isoformat(),
+            "date_to": today_date.isoformat(),
+        },
+        {
+            "key": "14d",
+            "label": "Last 14 days",
+            "date_from": (today_date - timedelta(days=13)).isoformat(),
+            "date_to": today_date.isoformat(),
+        },
+        {
+            "key": "30d",
+            "label": "Last 30 days",
+            "date_from": (today_date - timedelta(days=29)).isoformat(),
+            "date_to": today_date.isoformat(),
+        },
+        {
+            "key": "month",
+            "label": "This month",
+            "date_from": today_date.replace(day=1).isoformat(),
+            "date_to": today_date.isoformat(),
+        },
+        {
+            "key": "90d",
+            "label": "Last 90 days",
+            "date_from": (today_date - timedelta(days=89)).isoformat(),
+            "date_to": today_date.isoformat(),
+        },
+    ]
+    for preset in presets:
+        preset["is_active"] = (
+            preset["date_from"] == selected_date_from
+            and preset["date_to"] == selected_date_to
+        )
+
+    # 1. Lead Pipeline Donut Chart
+    filtered_emp = summary["leads"].get("filtered_employee_leads")
+    if filtered_emp:
+        status_map = filtered_emp["current_active_by_status"]
+        lead_total = int(filtered_emp["assigned_active"] or 0)
+    else:
+        status_map = summary["leads"]["current_active_by_status"]
+        lead_total = int(summary["leads"]["total_active"] or 0)
+
+    lead_items = []
+    for code, count in status_map.items():
+        meta = LEAD_STATUS_CHART_PALETTE.get(
+            code, {"label": code.title(), "color": "#64748b", "soft": "#f1f5f9"}
+        )
+        lead_items.append(
+            {
+                "code": code,
+                "code_lower": code.lower(),
+                "label": meta["label"],
+                "color": meta["color"],
+                "soft": meta["soft"],
+                "count": int(count or 0),
+            }
+        )
+    lead_donut_segments = _build_svg_donut_segments(lead_items, lead_total)
+    converted_count = int(status_map.get("CONVERTED") or 0)
+    interested_count = int(status_map.get("INTERESTED") or 0)
+    contacted_count = int(status_map.get("CONTACTED") or 0)
+    conversion_rate_pct = (
+        round((converted_count / lead_total) * 100.0, 1) if lead_total > 0 else 0.0
+    )
+    engaged_rate_pct = (
+        round(((converted_count + interested_count + contacted_count) / lead_total) * 100.0, 1)
+        if lead_total > 0
+        else 0.0
+    )
+
+    # 2. Call Outcomes Pie Chart
+    raw_outcomes = summary["calls"].get("by_outcome") or []
+    total_calls = int(summary["calls"].get("total_calls") or 0)
+    outcome_items = []
+    for idx, row in enumerate(raw_outcomes):
+        color = OUTCOME_PIE_COLORS[idx % len(OUTCOME_PIE_COLORS)]
+        outcome_items.append(
+            {
+                "code": row["outcome_code"],
+                "label": row["outcome_label"],
+                "count": int(row["count"] or 0),
+                "color": color,
+            }
+        )
+    outcome_pie_slices = _build_svg_pie_slices(outcome_items, total_calls)
+
+    # 3. Follow-Up Health Donut Chart
+    fu = summary["follow_ups"]
+    fu_items = [
+        {"code": "OVERDUE", "label": "Overdue", "count": int(fu["overdue"] or 0), "color": "#ef4444"},
+        {"code": "TODAY", "label": "Due today", "count": int(fu["due_today"] or 0), "color": "#f59e0b"},
+        {"code": "UPCOMING", "label": "Upcoming", "count": int(fu["upcoming"] or 0), "color": "#3b82f6"},
+        {
+            "code": "COMPLETED",
+            "label": "Completed (period)",
+            "count": int(fu["completed_in_period"] or 0),
+            "color": "#10b981",
+        },
+    ]
+    fu_chart_total = sum(item["count"] for item in fu_items)
+    fu_donut_segments = _build_svg_donut_segments(fu_items, fu_chart_total)
+    fu_resolution_denom = int(fu["completed_in_period"] or 0) + int(fu["pending_total"] or 0)
+    fu_completion_rate_pct = (
+        round((int(fu["completed_in_period"] or 0) / fu_resolution_denom) * 100.0, 1)
+        if fu_resolution_denom > 0
+        else 0.0
+    )
+
+    # 4. Daily Call Volume & Unique Leads Vertical Column Bar Chart
+    daily_trends = summary["calls"].get("daily_trends") or []
+    max_calls = max((int(d["total_calls"] or 0) for d in daily_trends), default=0)
+    peak_day = max(daily_trends, key=lambda d: int(d["total_calls"] or 0), default=None)
+    avg_daily_calls = (
+        round(total_calls / len(daily_trends), 1) if daily_trends else 0.0
+    )
+    daily_bars = []
+    for day in daily_trends:
+        c_val = int(day["total_calls"] or 0)
+        u_val = int(day["unique_leads_called"] or 0)
+        dur_val = int(day["total_duration_seconds"] or 0)
+        short_date = day["date"][5:] if len(day["date"]) >= 10 else day["date"]
+        daily_bars.append(
+            {
+                "date": day["date"],
+                "short_date": short_date,
+                "total_calls": c_val,
+                "unique_leads_called": u_val,
+                "duration_human": _format_duration_human(dur_val),
+                "calls_height_pct": max(6, round((c_val / max_calls) * 100)) if max_calls > 0 and c_val > 0 else 0,
+                "unique_height_pct": max(6, round((u_val / max_calls) * 100)) if max_calls > 0 and u_val > 0 else 0,
+                "is_peak": bool(peak_day and day["date"] == peak_day["date"] and c_val > 0),
+            }
+        )
+
+    # 5. Employee Multi-Metric Comparison Horizontal Bar Chart
+    max_emp_metric = max(
+        (
+            max(
+                int(getattr(emp, "calls_count", 0) or 0),
+                int(getattr(emp, "assigned_active_leads_count", 0) or 0),
+                int(getattr(emp, "converted_active_leads_count", 0) or 0),
+            )
+            for emp in employee_performance
+        ),
+        default=0,
+    )
+    team_bars = []
+    for emp in employee_performance[:8]:
+        calls_c = int(getattr(emp, "calls_count", 0) or 0)
+        leads_c = int(getattr(emp, "assigned_active_leads_count", 0) or 0)
+        conv_c = int(getattr(emp, "converted_active_leads_count", 0) or 0)
+        dur_c = int(getattr(emp, "total_call_duration_seconds", 0) or 0)
+        team_bars.append(
+            {
+                "id": emp.id,
+                "username": emp.username,
+                "full_name": emp.get_full_name() or emp.username,
+                "is_active": emp.is_active,
+                "calls_count": calls_c,
+                "assigned_leads": leads_c,
+                "converted_leads": conv_c,
+                "talk_time_human": _format_duration_human(dur_c),
+                "calls_width_pct": round((calls_c / max_emp_metric) * 100) if max_emp_metric > 0 else 0,
+                "leads_width_pct": round((leads_c / max_emp_metric) * 100) if max_emp_metric > 0 else 0,
+                "conv_width_pct": round((conv_c / max_emp_metric) * 100) if max_emp_metric > 0 else 0,
+            }
+        )
+
+    return {
+        "presets": presets,
+        "lead_donut": {
+            "total": lead_total,
+            "segments": lead_donut_segments,
+            "conversion_rate_pct": conversion_rate_pct,
+            "engaged_rate_pct": engaged_rate_pct,
+            "converted_count": converted_count,
+            "interested_count": interested_count,
+        },
+        "outcome_pie": {
+            "total": total_calls,
+            "slices": outcome_pie_slices,
+            "talk_time_human": _format_duration_human(
+                summary["calls"].get("total_duration_seconds") or 0
+            ),
+            "avg_duration_human": _format_duration_human(
+                summary["calls"].get("average_duration_seconds") or 0
+            ),
+        },
+        "followup_donut": {
+            "total": fu_chart_total,
+            "pending_total": int(fu["pending_total"] or 0),
+            "segments": fu_donut_segments,
+            "completion_rate_pct": fu_completion_rate_pct,
+        },
+        "daily_bar_chart": {
+            "bars": daily_bars,
+            "max_calls": max_calls,
+            "peak_day": peak_day,
+            "avg_daily_calls": avg_daily_calls,
+            "active_days_count": len(daily_trends),
+        },
+        "team_bar_chart": {
+            "rows": team_bars,
+            "max_metric": max_emp_metric,
+        },
+    }
+
+
 @crm_admin_required
 def dashboard_view(request):
     """GET /crm/ — Organization-wide and period CRM analytics dashboard."""
@@ -345,9 +676,18 @@ def dashboard_view(request):
         else None
     )
 
+    analytics = _build_dashboard_analytics(
+        summary=summary,
+        employee_performance=employee_performance,
+        period=period,
+        selected_date_from=summary["period"]["date_from"],
+        selected_date_to=summary["period"]["date_to"],
+    )
+
     context = {
         "active_nav": "dashboard",
         "summary": summary,
+        "analytics": analytics,
         "total_leads_all": total_leads_all,
         "employee_total_leads": employee_total_leads,
         "employee_performance": employee_performance,
@@ -933,12 +1273,32 @@ def employee_list_view(request):
         )
 
     page_obj = _paginate(request, qs, per_page=20)
+    current_appreciation_month = get_current_appreciation_month()
+    emp_ids = [emp.id for emp in page_obj.object_list]
+    peer_map = {}
+    if emp_ids:
+        for row in (
+            PeerAppreciation.objects.filter(
+                employee_id__in=emp_ids,
+                month=current_appreciation_month,
+            )
+            .values("employee_id")
+            .annotate(avg_score=Avg("score"), rev_count=Count("id"))
+        ):
+            peer_map[row["employee_id"]] = (
+                round(float(row["avg_score"]), 2) if row["avg_score"] is not None else None,
+                int(row["rev_count"] or 0),
+            )
+
     for emp in page_obj.object_list:
         emp.average_call_duration_seconds = (
             round(emp.total_call_duration_seconds / emp.calls_count, 2)
             if emp.calls_count > 0
             else 0.0
         )
+        avg_val, cnt_val = peer_map.get(emp.id, (None, 0))
+        emp.peer_rating_avg = avg_val
+        emp.peer_rating_count = cnt_val
 
     return render(
         request,
@@ -947,6 +1307,7 @@ def employee_list_view(request):
             "active_nav": "employees",
             "page_obj": page_obj,
             "period": period,
+            "current_appreciation_month": current_appreciation_month,
             "filters": {
                 "is_active": is_active_raw,
                 "search": search_term,
@@ -1028,6 +1389,33 @@ def _build_employee_detail_context(
         .select_related("lead")
         .order_by("scheduled_at", "id")[:25]
     )
+    current_appr_month = get_current_appreciation_month()
+    current_appr_agg = PeerAppreciation.objects.filter(
+        employee_id=employee.pk,
+        month=current_appr_month,
+    ).aggregate(avg_score=Avg("score"), rev_count=Count("id"))
+    all_time_appr_agg = PeerAppreciation.objects.filter(
+        employee_id=employee.pk,
+    ).aggregate(avg_score=Avg("score"), rev_count=Count("id"))
+
+    cur_cnt = int(current_appr_agg["rev_count"] or 0)
+    all_cnt = int(all_time_appr_agg["rev_count"] or 0)
+    peer_appreciation = {
+        "month": current_appr_month,
+        "month_label": format_appreciation_month_label(current_appr_month),
+        "current_average_score": (
+            round(float(current_appr_agg["avg_score"]), 2)
+            if cur_cnt > 0 and current_appr_agg["avg_score"] is not None
+            else None
+        ),
+        "current_review_count": cur_cnt,
+        "all_time_average_score": (
+            round(float(all_time_appr_agg["avg_score"]), 2)
+            if all_cnt > 0 and all_time_appr_agg["avg_score"] is not None
+            else None
+        ),
+        "all_time_review_count": all_cnt,
+    }
     context = {
         "active_nav": "employees",
         "employee": employee,
@@ -1036,6 +1424,7 @@ def _build_employee_detail_context(
         "assigned_leads": assigned_leads,
         "recent_calls": recent_calls,
         "pending_followups": pending_followups,
+        "peer_appreciation": peer_appreciation,
     }
     if password_error is not None:
         context["password_error"] = password_error
@@ -1620,3 +2009,242 @@ def reports_export_view(request):
     response = HttpResponse(content, content_type=content_type)
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+
+
+# ─── 8. Monthly Peer Appreciation Admin Views ─────────────────────────────────
+
+from django.db.models import Avg, Count  # noqa: E402
+from apps.appreciation.api.serializers import AdminPeerAppreciationFilterSerializer  # noqa: E402
+from apps.appreciation.models import PeerAppreciation  # noqa: E402
+from apps.appreciation.services import (  # noqa: E402
+    format_appreciation_month_label,
+    get_current_appreciation_month,
+)
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def peer_appreciation_list_view(request):
+    """GET /crm/peer-appreciation/ — Admin monthly peer appreciation summary, filters, and audit table."""
+    current_cycle_month = get_current_appreciation_month()
+    current_cycle_label = format_appreciation_month_label(current_cycle_month)
+
+    month_raw = (request.GET.get("month") or "").strip()
+    employee_id_raw = (request.GET.get("employee_id") or "").strip()
+    reviewer_id_raw = (request.GET.get("reviewer_id") or "").strip()
+
+    filter_data = {}
+    if month_raw:
+        filter_data["month"] = month_raw
+    if employee_id_raw:
+        filter_data["employee_id"] = int(employee_id_raw) if employee_id_raw.isdigit() else employee_id_raw
+    if reviewer_id_raw:
+        filter_data["reviewer_id"] = int(reviewer_id_raw) if reviewer_id_raw.isdigit() else reviewer_id_raw
+
+    filter_error = None
+    validated_filters = {}
+    if filter_data:
+        serializer = AdminPeerAppreciationFilterSerializer(data=filter_data)
+        if serializer.is_valid():
+            validated_filters = serializer.validated_data
+        else:
+            filter_error = _format_drf_error(DRFValidationError(serializer.errors))
+
+    qs = PeerAppreciation.objects.all()
+    if "month" in validated_filters:
+        qs = qs.filter(month=validated_filters["month"])
+    if "employee_id" in validated_filters:
+        qs = qs.filter(employee_id=validated_filters["employee_id"])
+    if "reviewer_id" in validated_filters:
+        qs = qs.filter(reviewer_id=validated_filters["reviewer_id"])
+
+    qs = qs.order_by("-month", "-created_at", "-id")
+
+    overall_agg = qs.aggregate(
+        avg_score=Avg("score"),
+        total_submissions=Count("id"),
+        employees_rated=Count("employee_id", distinct=True),
+    )
+    total_submissions = int(overall_agg["total_submissions"] or 0)
+    overall_avg = (
+        round(float(overall_agg["avg_score"]), 2)
+        if total_submissions > 0 and overall_agg["avg_score"] is not None
+        else None
+    )
+
+    employee_aggregates = [
+        {
+            "employee_id": row["employee_id"],
+            "employee_username_snapshot": row["employee_username_snapshot"],
+            "employee_name_snapshot": row["employee_name_snapshot"],
+            "average_score": (
+                round(float(row["average_score"]), 2)
+                if row["average_score"] is not None
+                else 0.0
+            ),
+            "review_count": int(row["review_count"] or 0),
+        }
+        for row in (
+            qs.values(
+                "employee_id",
+                "employee_username_snapshot",
+                "employee_name_snapshot",
+            )
+            .annotate(
+                average_score=Avg("score"),
+                review_count=Count("id"),
+            )
+            .order_by(
+                "-average_score",
+                "-review_count",
+                "employee_name_snapshot",
+                "employee_id",
+            )
+        )
+    ]
+
+    distinct_db_months = list(
+        PeerAppreciation.objects.values_list("month", flat=True)
+        .distinct()
+        .order_by("-month")
+    )
+    available_months = sorted(
+        set(distinct_db_months) | {current_cycle_month},
+        reverse=True,
+    )
+
+    page_obj = _paginate(request, qs, per_page=20)
+
+    return render(
+        request,
+        "webcrm/appreciation/list.html",
+        {
+            "active_nav": "peer_appreciation",
+            "current_cycle_month": current_cycle_month,
+            "current_cycle_label": current_cycle_label,
+            "available_months": available_months,
+            "employees": _all_employees(),
+            "employee_aggregates": employee_aggregates,
+            "page_obj": page_obj,
+            "filter_error": filter_error,
+            "summary": {
+                "total_submissions": total_submissions,
+                "overall_average_score": overall_avg,
+                "employees_rated_count": int(overall_agg["employees_rated"] or 0),
+            },
+            "filters": {
+                "month": validated_filters.get("month", ""),
+                "employee_id": validated_filters.get("employee_id"),
+                "reviewer_id": validated_filters.get("reviewer_id"),
+            },
+        },
+        status=400 if filter_error else 200,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Mobile Caller App Releases & In-App Updates (/crm/app-releases/)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def app_release_list_view(request):
+    from apps.releases.models import AppRelease
+    from apps.releases.services import get_published_release
+
+    releases = list(AppRelease.objects.select_related("uploaded_by").all())
+    published_release = get_published_release()
+    form = AppReleaseUploadForm()
+    return render(
+        request,
+        "webcrm/releases/list.html",
+        {
+            "active_nav": "app_releases",
+            "releases": releases,
+            "published_release": published_release,
+            "form": form,
+        },
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def app_release_upload_view(request):
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from apps.releases.models import AppRelease
+    from apps.releases.services import (
+        create_app_release_from_apk,
+        get_published_release,
+    )
+
+    form = AppReleaseUploadForm(request.POST, request.FILES)
+    if form.is_valid():
+        try:
+            release = create_app_release_from_apk(
+                apk_file=form.cleaned_data["apk_file"],
+                actor=request.user,
+                minimum_version_code=form.cleaned_data.get("minimum_version_code") or 1,
+                mandatory=bool(form.cleaned_data.get("mandatory")),
+                release_notes=form.cleaned_data.get("release_notes") or "",
+                publish_now=bool(form.cleaned_data.get("publish_now")),
+            )
+            status_word = "uploaded and published" if release.is_published else "uploaded as draft"
+            messages.success(
+                request,
+                f"IQRA TCS v{release.version_name} (Build {release.version_code}) {status_word} successfully.",
+            )
+            return redirect("webcrm:app-release-list")
+        except DjangoValidationError as exc:
+            msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            form.add_error(None, msg)
+
+    releases = list(AppRelease.objects.select_related("uploaded_by").all())
+    return render(
+        request,
+        "webcrm/releases/list.html",
+        {
+            "active_nav": "app_releases",
+            "releases": releases,
+            "published_release": get_published_release(),
+            "form": form,
+        },
+        status=400,
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def app_release_publish_toggle_view(request, pk: int):
+    from apps.releases.models import AppRelease
+
+    release = get_object_or_404(AppRelease, pk=pk)
+    if release.is_published:
+        release.unpublish()
+        messages.info(
+            request,
+            f"Build {release.version_code} (v{release.version_name}) unpublished.",
+        )
+    else:
+        release.publish()
+        messages.success(
+            request,
+            f"Build {release.version_code} (v{release.version_name}) is now the active published in-app update.",
+        )
+    return redirect("webcrm:app-release-list")
+
+
+@crm_admin_required
+@require_POST_only
+def app_release_mandatory_toggle_view(request, pk: int):
+    from apps.releases.models import AppRelease
+
+    release = get_object_or_404(AppRelease, pk=pk)
+    release.mandatory = not release.mandatory
+    release.save(update_fields=["mandatory", "updated_at"])
+    state_label = "Mandatory" if release.mandatory else "Optional"
+    messages.success(
+        request,
+        f"Build {release.version_code} (v{release.version_name}) marked as {state_label}.",
+    )
+    return redirect("webcrm:app-release-list")

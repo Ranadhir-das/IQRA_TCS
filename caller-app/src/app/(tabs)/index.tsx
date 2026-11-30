@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppUpdateHomeBanner } from '../../components/AppUpdateCard.tsx';
 import { BrandLogo } from '../../components/BrandLogo.tsx';
 import { ErrorBanner } from '../../components/ErrorBanner.tsx';
 import { LeadStatusBadge } from '../../components/LeadStatusBadge.tsx';
@@ -18,13 +19,14 @@ import { APP_NAME } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
-import { fetchMyCallHistory } from '../../services/calls.ts';
-import { fetchMyFollowUps } from '../../services/followUps.ts';
-import { fetchAssignedLeads } from '../../services/leads.ts';
+import { useAutoDialer } from '../../context/AutoDialerContext.tsx';
+import { openNativeDialer } from '../../services/dialer.ts';
+import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
 import type { EmployeeLead } from '../../types/index.ts';
 import { formatRelativeTime, getInitials } from '../../utils/format.ts';
+import { useResponsiveLayout } from '../../utils/responsive.ts';
 
-function getTimeOfDayGreeting(): string {
+function getFallbackGreeting(): string {
   const hour = new Date().getHours();
   if (hour < 12) return 'Good morning';
   if (hour < 17) return 'Good afternoon';
@@ -32,10 +34,14 @@ function getTimeOfDayGreeting(): string {
 }
 
 interface DashboardStats {
+  greeting: string;
   totalAssigned: number;
   newCount: number;
   contactedCount: number;
   interestedCount: number;
+  newPct: number;
+  contactedPct: number;
+  interestedPct: number;
   overdueFollowUps: number;
   todayFollowUps: number;
   totalCallsLogged: number;
@@ -44,14 +50,21 @@ interface DashboardStats {
 
 export default function EmployeeHomeScreen() {
   const styles = useAppStyles(createStyles);
-  const { colors } = useAppTheme();
+  const { colors, mode, toggleTheme } = useAppTheme();
   const { user, refreshProfile, signOut } = useAuth();
+  const { session: dialerSession, progress: dialerProgress } = useAutoDialer();
+  const { horizontalPadding, contentMaxWidth, isCompact, twoColBasis } =
+    useResponsiveLayout();
 
   const [stats, setStats] = useState<DashboardStats>({
+    greeting: getFallbackGreeting(),
     totalAssigned: 0,
     newCount: 0,
     contactedCount: 0,
     interestedCount: 0,
+    newPct: 0,
+    contactedPct: 0,
+    interestedPct: 0,
     overdueFollowUps: 0,
     todayFollowUps: 0,
     totalCallsLogged: 0,
@@ -70,44 +83,21 @@ export default function EmployeeHomeScreen() {
     setError(null);
 
     try {
-      const [
-        allLeadsPage,
-        newPage,
-        contactedPage,
-        interestedPage,
-        overdueFuPage,
-        todayFuPage,
-        callsPage,
-      ] = await Promise.all([
-        fetchAssignedLeads({ page: 1, page_size: 5 }),
-        fetchAssignedLeads({ page: 1, page_size: 1, status: 'NEW' }),
-        fetchAssignedLeads({ page: 1, page_size: 1, status: 'CONTACTED' }),
-        fetchAssignedLeads({ page: 1, page_size: 1, status: 'INTERESTED' }),
-        fetchMyFollowUps(
-          { due_state: 'overdue', page: 1, page_size: 1 },
-          { enrichLeadPhones: false }
-        ).catch(() => ({ count: 0, next: null, previous: null, results: [] })),
-        fetchMyFollowUps(
-          { due_state: 'today', page: 1, page_size: 1 },
-          { enrichLeadPhones: false }
-        ).catch(() => ({ count: 0, next: null, previous: null, results: [] })),
-        fetchMyCallHistory({ page: 1, page_size: 1 }).catch(() => ({
-          count: 0,
-          next: null,
-          previous: null,
-          results: [],
-        })),
-      ]);
+      const summary = await fetchEmployeeWorkspaceSummary();
 
       setStats({
-        totalAssigned: allLeadsPage.count,
-        newCount: newPage.count,
-        contactedCount: contactedPage.count,
-        interestedCount: interestedPage.count,
-        overdueFollowUps: overdueFuPage.count,
-        todayFollowUps: todayFuPage.count,
-        totalCallsLogged: callsPage.count,
-        recentLeads: allLeadsPage.results,
+        greeting: summary.greeting || getFallbackGreeting(),
+        totalAssigned: summary.leads.total_assigned,
+        newCount: summary.leads.new_count,
+        contactedCount: summary.leads.contacted_count,
+        interestedCount: summary.leads.interested_count,
+        newPct: summary.leads.pipeline_percentages.new_pct,
+        contactedPct: summary.leads.pipeline_percentages.contacted_pct,
+        interestedPct: summary.leads.pipeline_percentages.interested_pct,
+        overdueFollowUps: summary.follow_ups.overdue_count,
+        todayFollowUps: summary.follow_ups.today_count,
+        totalCallsLogged: summary.calls.total_calls,
+        recentLeads: summary.recent_leads,
       });
     } catch (err) {
       const message =
@@ -146,13 +136,51 @@ export default function EmployeeHomeScreen() {
     ]);
   };
 
+  const handleQuickDial = async (lead: EmployeeLead) => {
+    try {
+      const res = await openNativeDialer(lead.phone);
+      router.push({
+        pathname: '/log-call',
+        params: {
+          leadId: String(lead.id),
+          leadName: lead.name,
+          leadPhone: res.normalizedPhone,
+          dialerOpenedAt: res.openedAtIso,
+        },
+      });
+    } catch (err) {
+      Alert.alert(
+        'Cannot Place Call',
+        err instanceof Error ? err.message : 'Invalid phone number.'
+      );
+    }
+  };
+
   const displayName = user?.full_name?.trim() || user?.username || 'Employee';
   const initials = getInitials(user?.full_name, user?.username);
 
+  const hasActiveOrPausedSession =
+    Boolean(dialerSession) &&
+    (dialerSession?.status === 'active' || dialerSession?.status === 'paused');
+
+  const dialerProgressRatio =
+    dialerProgress.totalQueued > 0
+      ? Math.min(
+          1,
+          (dialerProgress.completedCount + dialerProgress.skippedCount) /
+            dialerProgress.totalQueued
+        )
+      : 0;
+
+  const { newPct, contactedPct, interestedPct } = stats;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingHorizontal: horizontalPadding },
+        ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -162,289 +190,622 @@ export default function EmployeeHomeScreen() {
           />
         }
       >
-        <View style={styles.topBar}>
-          <View style={styles.brandRow}>
-            <BrandLogo size={42} accessibilityLabel="IQRA TCS logo" />
-            <View>
-              <Text style={styles.appBrandText}>{APP_NAME}</Text>
-              <Text style={styles.greetingText}>{getTimeOfDayGreeting()}</Text>
-            </View>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Sign Out"
-            onPress={confirmLogout}
-            style={({ pressed }) => [
-              styles.logoutPill,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={styles.logoutPillText}>Sign Out</Text>
-          </Pressable>
-        </View>
-
-        {/* Employee Identity Card */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="View employee account details"
-          onPress={() => router.push('/(tabs)/account')}
-          style={({ pressed }) => [
-            styles.identityCard,
-            pressed && styles.buttonPressed,
+        <View
+          style={[
+            styles.responsiveContainer,
+            { maxWidth: contentMaxWidth },
           ]}
         >
-          <View style={styles.identityHeader}>
-            <View style={styles.avatarCircle}>
-              <Text style={styles.avatarText}>{initials}</Text>
-            </View>
-            <View style={styles.identityTextCol}>
-              <View style={styles.nameBadgeRow}>
-                <Text style={styles.employeeName} numberOfLines={1}>
-                  {displayName}
+          <AppUpdateHomeBanner />
+
+          {/* Top Brand & Utility Bar */}
+          <View style={styles.topBar}>
+            <View style={styles.brandRow}>
+              <BrandLogo size={isCompact ? 38 : 44} accessibilityLabel="IQRA TCS logo" />
+              <View>
+                <Text style={styles.appBrandText}>{APP_NAME}</Text>
+                <Text
+                  style={[
+                    styles.greetingText,
+                    isCompact && styles.greetingTextCompact,
+                  ]}
+                >
+                  {stats.greeting}
                 </Text>
-                <View style={styles.roleBadge}>
-                  <Text style={styles.roleBadgeText}>{user?.role || 'EMPLOYEE'}</Text>
-                </View>
               </View>
-              <Text style={styles.employeeSubtext} numberOfLines={1}>
-                @{user?.username}
-                {user?.designation ? ` · ${user.designation}` : ''}
-              </Text>
-              {user?.email || user?.phone ? (
-                <Text style={styles.employeeContactText} numberOfLines={1}>
-                  {[user?.phone, user?.email].filter(Boolean).join(' · ')}
-                </Text>
-              ) : null}
             </View>
-          </View>
-        </Pressable>
 
-        {error ? (
-          <View style={styles.bannerWrap}>
-            <ErrorBanner
-              message={error}
-              actionLabel="Retry"
-              onAction={() => void loadDashboard(false)}
-            />
-          </View>
-        ) : null}
-
-        {/* Calling & Follow-Up Alerts */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Calling & Follow-Up Queue</Text>
-          {loading && !refreshing ? (
-            <ActivityIndicator size="small" color={colors.primary} />
-          ) : null}
-        </View>
-
-        <View style={styles.statsRowThree}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({
-                pathname: '/(tabs)/follow-ups',
-                params: { bucket: 'OVERDUE' },
-              })
-            }
-            style={({ pressed }) => [
-              styles.statCardCompact,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={[styles.statValue, { color: colors.danger }]}>
-              {stats.overdueFollowUps}
-            </Text>
-            <Text style={styles.statLabel}>Overdue</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({
-                pathname: '/(tabs)/follow-ups',
-                params: { bucket: 'TODAY' },
-              })
-            }
-            style={({ pressed }) => [
-              styles.statCardCompact,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={[styles.statValue, { color: colors.warning }]}>
-              {stats.todayFollowUps}
-            </Text>
-            <Text style={styles.statLabel}>Due Today</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/(tabs)/history')}
-            style={({ pressed }) => [
-              styles.statCardCompact,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={[styles.statValue, { color: colors.primary }]}>
-              {stats.totalCallsLogged}
-            </Text>
-            <Text style={styles.statLabel}>My Calls</Text>
-          </Pressable>
-        </View>
-
-        {/* Assigned Leads Overview */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Assigned Leads Summary</Text>
-        </View>
-
-        <View style={styles.statsGrid}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({ pathname: '/(tabs)/leads', params: { status: 'ALL' } })
-            }
-            style={({ pressed }) => [
-              styles.statCard,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={styles.statValue}>{stats.totalAssigned}</Text>
-            <Text style={styles.statLabel}>Total Assigned</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({ pathname: '/(tabs)/leads', params: { status: 'NEW' } })
-            }
-            style={({ pressed }) => [
-              styles.statCard,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={[styles.statValue, { color: colors.primary }]}>
-              {stats.newCount}
-            </Text>
-            <Text style={styles.statLabel}>New Leads</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({ pathname: '/(tabs)/leads', params: { status: 'CONTACTED' } })
-            }
-            style={({ pressed }) => [
-              styles.statCard,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={[styles.statValue, { color: colors.info }]}>
-              {stats.contactedCount}
-            </Text>
-            <Text style={styles.statLabel}>Contacted</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.push({ pathname: '/(tabs)/leads', params: { status: 'INTERESTED' } })
-            }
-            style={({ pressed }) => [
-              styles.statCard,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={[styles.statValue, { color: colors.success }]}>
-              {stats.interestedCount}
-            </Text>
-            <Text style={styles.statLabel}>Interested</Text>
-          </Pressable>
-        </View>
-
-        {/* Quick Actions */}
-        <View style={styles.quickActionRow}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/(tabs)/leads')}
-            style={({ pressed }) => [
-              styles.primaryActionBtn,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={styles.primaryActionBtnText}>Assigned Leads</Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/(tabs)/follow-ups')}
-            style={({ pressed }) => [
-              styles.secondaryActionBtn,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={styles.secondaryActionBtnText}>My Follow-Ups</Text>
-          </Pressable>
-        </View>
-
-        {/* Recent Assigned Leads Preview */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Recently Updated Leads</Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/(tabs)/leads')}
-          >
-            <Text style={styles.viewAllLink}>View All ›</Text>
-          </Pressable>
-        </View>
-
-        {loading && stats.recentLeads.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.emptyCardSubtitle}>Loading assigned leads…</Text>
-          </View>
-        ) : stats.recentLeads.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyCardTitle}>No assigned leads yet</Text>
-            <Text style={styles.emptyCardSubtitle}>
-              Leads assigned to your account by an administrator will appear here.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.recentList}>
-            {stats.recentLeads.map((lead) => (
+            <View style={styles.topActionsRow}>
               <Pressable
-                key={lead.id}
                 accessibilityRole="button"
-                accessibilityLabel={`Open lead ${lead.name}`}
-                onPress={() =>
-                  router.push({
-                    pathname: '/lead-details',
-                    params: { id: String(lead.id) },
-                  })
+                accessibilityLabel={
+                  mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
                 }
+                onPress={toggleTheme}
                 style={({ pressed }) => [
-                  styles.leadPreviewCard,
+                  styles.themeToggleBtn,
                   pressed && styles.buttonPressed,
                 ]}
               >
-                <View style={styles.leadPreviewHeader}>
-                  <Text style={styles.leadPreviewName} numberOfLines={1}>
-                    {lead.name}
-                  </Text>
-                  <LeadStatusBadge status={lead.status} compact />
-                </View>
-                <Text style={styles.leadPreviewPhone}>{lead.phone}</Text>
-                <View style={styles.leadPreviewFooter}>
-                  <Text style={styles.leadPreviewCourse} numberOfLines={1}>
-                    {lead.course_interest || 'General Enquiry'}
-                  </Text>
-                  <Text style={styles.leadPreviewTime}>
-                    {formatRelativeTime(lead.updated_at || lead.created_at)}
-                  </Text>
-                </View>
+                <Text style={styles.themeToggleText}>
+                  {mode === 'dark' ? '☀' : '☾'}
+                </Text>
               </Pressable>
-            ))}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sign Out"
+                onPress={confirmLogout}
+                style={({ pressed }) => [
+                  styles.logoutPill,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Text style={styles.logoutPillText}>Sign Out</Text>
+              </Pressable>
+            </View>
           </View>
-        )}
+
+          {/* Employee Identity & Auto Dialer Command Card */}
+          <View style={styles.heroDeckCard}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View employee account details"
+              onPress={() => router.push('/(tabs)/account')}
+              style={({ pressed }) => [
+                styles.identityCardInner,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.identityHeader}>
+                <View style={styles.avatarWrapper}>
+                  <View style={styles.avatarCircle}>
+                    <Text style={styles.avatarText}>{initials}</Text>
+                  </View>
+                  <View style={styles.onlineStatusDot} />
+                </View>
+
+                <View style={styles.identityTextCol}>
+                  <View style={styles.nameBadgeRow}>
+                    <Text style={styles.employeeName} numberOfLines={1}>
+                      {displayName}
+                    </Text>
+                    <View style={styles.roleBadge}>
+                      <Text style={styles.roleBadgeText}>
+                        {user?.role || 'EMPLOYEE'}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.employeeSubtext} numberOfLines={1}>
+                    @{user?.username}
+                    {user?.designation ? ` · ${user.designation}` : ''}
+                  </Text>
+                  {user?.email || user?.phone ? (
+                    <Text style={styles.employeeContactText} numberOfLines={1}>
+                      {[user?.phone, user?.email].filter(Boolean).join(' · ')}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={styles.profileChevron}>›</Text>
+              </View>
+            </Pressable>
+
+            {/* Integrated Auto Dialer Launch Deck */}
+            <View style={styles.dialerDeckStrip}>
+              <View style={styles.dialerDeckMetaRow}>
+                <View style={styles.dialerDeckTitleGroup}>
+                  <View
+                    style={[
+                      styles.dialerLiveDot,
+                      {
+                        backgroundColor: hasActiveOrPausedSession
+                          ? colors.success
+                          : colors.primary,
+                      },
+                    ]}
+                  />
+                  <Text style={styles.dialerDeckTitle}>
+                    {hasActiveOrPausedSession
+                      ? `Auto Dialer ${dialerSession?.status === 'paused' ? 'Paused' : 'Active'}`
+                      : 'Semi-Automatic Auto Dialer'}
+                  </Text>
+                </View>
+                <Text style={styles.dialerDeckCount}>
+                  {hasActiveOrPausedSession
+                    ? `${dialerProgress.completedCount}/${dialerProgress.totalQueued} Done`
+                    : `${stats.totalAssigned} Eligible`}
+                </Text>
+              </View>
+
+              {hasActiveOrPausedSession ? (
+                <View style={styles.dialerMiniProgressTrack}>
+                  <View
+                    style={[
+                      styles.dialerMiniProgressFill,
+                      { width: `${Math.round(dialerProgressRatio * 100)}%` },
+                    ]}
+                  />
+                </View>
+              ) : null}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  hasActiveOrPausedSession
+                    ? 'Resume Auto Dialer'
+                    : 'Start Auto Dialer'
+                }
+                onPress={() => router.push('/auto-dialer')}
+                style={({ pressed }) => [
+                  styles.autoDialerLaunchBtn,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Text style={styles.autoDialerLaunchBtnText}>
+                  {hasActiveOrPausedSession
+                    ? `Resume Auto Dialer (${dialerProgress.remainingCount} Remaining)`
+                    : 'Start Semi-Automatic Auto Dialer'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {error ? (
+            <View style={styles.bannerWrap}>
+              <ErrorBanner
+                message={error}
+                actionLabel="Retry"
+                onAction={() => void loadDashboard(false)}
+              />
+            </View>
+          ) : null}
+
+          {/* Interrupted Call Recovery Banner */}
+          {dialerSession?.activeAttemptDraft ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Resume Pending Auto Dialer Call Log"
+              onPress={() => router.push('/auto-dialer')}
+              style={({ pressed }) => [
+                styles.dialerResumeBannerWarning,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.dialerBannerTextCol}>
+                <Text style={styles.dialerBannerEyebrowWarning}>
+                  INTERRUPTED CALL RECOVERY
+                </Text>
+                <Text style={styles.dialerBannerTitle}>
+                  Finish logging call for {dialerSession.activeAttemptDraft.leadName}
+                </Text>
+                <Text style={styles.dialerBannerSubtext}>
+                  {dialerSession.activeAttemptDraft.normalizedPhone} · Tap to resume and save outcome
+                </Text>
+              </View>
+              <Text style={styles.dialerBannerChevron}>›</Text>
+            </Pressable>
+          ) : null}
+
+          {/* Calling & Follow-Up Queue Priority Cards */}
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Calling & Follow-Up Queue</Text>
+            {loading && !refreshing ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : null}
+          </View>
+
+          <View style={styles.statsRowThree}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({
+                  pathname: '/(tabs)/follow-ups',
+                  params: { bucket: 'OVERDUE' },
+                })
+              }
+              style={({ pressed }) => [
+                styles.statCardCompact,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.statTopAccent,
+                  { backgroundColor: colors.danger },
+                ]}
+              />
+              <Text style={[styles.statValue, { color: colors.danger }]}>
+                {stats.overdueFollowUps}
+              </Text>
+              <Text style={styles.statLabel} numberOfLines={1}>
+                Overdue
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({
+                  pathname: '/(tabs)/follow-ups',
+                  params: { bucket: 'TODAY' },
+                })
+              }
+              style={({ pressed }) => [
+                styles.statCardCompact,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.statTopAccent,
+                  { backgroundColor: colors.warning },
+                ]}
+              />
+              <Text style={[styles.statValue, { color: colors.warning }]}>
+                {stats.todayFollowUps}
+              </Text>
+              <Text style={styles.statLabel} numberOfLines={1}>
+                Due Today
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/(tabs)/history')}
+              style={({ pressed }) => [
+                styles.statCardCompact,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.statTopAccent,
+                  { backgroundColor: colors.primary },
+                ]}
+              />
+              <Text style={[styles.statValue, { color: colors.primary }]}>
+                {stats.totalCallsLogged}
+              </Text>
+              <Text style={styles.statLabel} numberOfLines={1}>
+                My Calls
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Assigned Leads Summary & Interactive Pipeline Distribution */}
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Assigned Leads Summary</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/(tabs)/leads')}
+            >
+              <Text style={styles.viewAllLink}>Open Queue ›</Text>
+            </Pressable>
+          </View>
+
+          {/* Visual Lead Pipeline Breakdown Strip */}
+          {stats.totalAssigned > 0 ? (
+            <View style={styles.pipelineStripCard}>
+              <View style={styles.pipelineHeaderRow}>
+                <Text style={styles.pipelineTitle}>Active Pipeline Distribution</Text>
+                <Text style={styles.pipelineCountText}>
+                  {stats.totalAssigned} total leads
+                </Text>
+              </View>
+              <View style={styles.pipelineBarTrack}>
+                {stats.newCount > 0 ? (
+                  <View
+                    style={[
+                      styles.pipelineSegment,
+                      {
+                        flex: Math.max(1, stats.newCount),
+                        backgroundColor: colors.primary,
+                      },
+                    ]}
+                  />
+                ) : null}
+                {stats.contactedCount > 0 ? (
+                  <View
+                    style={[
+                      styles.pipelineSegment,
+                      {
+                        flex: Math.max(1, stats.contactedCount),
+                        backgroundColor: colors.warning,
+                      },
+                    ]}
+                  />
+                ) : null}
+                {stats.interestedCount > 0 ? (
+                  <View
+                    style={[
+                      styles.pipelineSegment,
+                      {
+                        flex: Math.max(1, stats.interestedCount),
+                        backgroundColor: colors.success,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </View>
+              <View style={styles.pipelineLegendRow}>
+                <View style={styles.pipelineLegendItem}>
+                  <View
+                    style={[
+                      styles.pipelineLegendDot,
+                      { backgroundColor: colors.primary },
+                    ]}
+                  />
+                  <Text style={styles.pipelineLegendText}>
+                    New ({newPct}%)
+                  </Text>
+                </View>
+                <View style={styles.pipelineLegendItem}>
+                  <View
+                    style={[
+                      styles.pipelineLegendDot,
+                      { backgroundColor: colors.warning },
+                    ]}
+                  />
+                  <Text style={styles.pipelineLegendText}>
+                    Contacted ({contactedPct}%)
+                  </Text>
+                </View>
+                <View style={styles.pipelineLegendItem}>
+                  <View
+                    style={[
+                      styles.pipelineLegendDot,
+                      { backgroundColor: colors.success },
+                    ]}
+                  />
+                  <Text style={styles.pipelineLegendText}>
+                    Interested ({interestedPct}%)
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          <View style={styles.statsGrid}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({ pathname: '/(tabs)/leads', params: { status: 'ALL' } })
+              }
+              style={({ pressed }) => [
+                styles.statCard,
+                { flexBasis: twoColBasis },
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.statCardHeader}>
+                <Text style={styles.statValue}>{stats.totalAssigned}</Text>
+                <Text style={styles.statCardArrow}>›</Text>
+              </View>
+              <Text style={styles.statLabel}>Total Assigned</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({ pathname: '/(tabs)/leads', params: { status: 'NEW' } })
+              }
+              style={({ pressed }) => [
+                styles.statCard,
+                { flexBasis: twoColBasis },
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.statCardHeader}>
+                <Text style={[styles.statValue, { color: colors.primary }]}>
+                  {stats.newCount}
+                </Text>
+                <Text style={[styles.statCardArrow, { color: colors.primary }]}>
+                  ›
+                </Text>
+              </View>
+              <Text style={styles.statLabel}>New Leads</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({
+                  pathname: '/(tabs)/leads',
+                  params: { status: 'CONTACTED' },
+                })
+              }
+              style={({ pressed }) => [
+                styles.statCard,
+                { flexBasis: twoColBasis },
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.statCardHeader}>
+                <Text style={[styles.statValue, { color: colors.info }]}>
+                  {stats.contactedCount}
+                </Text>
+                <Text style={[styles.statCardArrow, { color: colors.info }]}>
+                  ›
+                </Text>
+              </View>
+              <Text style={styles.statLabel}>Contacted</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({
+                  pathname: '/(tabs)/leads',
+                  params: { status: 'INTERESTED' },
+                })
+              }
+              style={({ pressed }) => [
+                styles.statCard,
+                { flexBasis: twoColBasis },
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.statCardHeader}>
+                <Text style={[styles.statValue, { color: colors.success }]}>
+                  {stats.interestedCount}
+                </Text>
+                <Text style={[styles.statCardArrow, { color: colors.success }]}>
+                  ›
+                </Text>
+              </View>
+              <Text style={styles.statLabel}>Interested</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.quickActionRow}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/(tabs)/leads')}
+              style={({ pressed }) => [
+                styles.primaryActionBtn,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Text style={styles.primaryActionBtnText}>Assigned Leads</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/(tabs)/follow-ups')}
+              style={({ pressed }) => [
+                styles.secondaryActionBtn,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Text style={styles.secondaryActionBtnText}>My Follow-Ups</Text>
+            </Pressable>
+          </View>
+
+          {/* Recent Assigned Leads Preview with Interactive Quick Actions */}
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Recently Updated Leads</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/(tabs)/leads')}
+            >
+              <Text style={styles.viewAllLink}>View All ›</Text>
+            </Pressable>
+          </View>
+
+          {loading && stats.recentLeads.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={styles.emptyCardSubtitle}>Loading assigned leads…</Text>
+            </View>
+          ) : stats.recentLeads.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyCardTitle}>No assigned leads yet</Text>
+              <Text style={styles.emptyCardSubtitle}>
+                Leads assigned to your account by an administrator will appear here.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.recentList}>
+              {stats.recentLeads.map((lead) => (
+                <View key={lead.id} style={styles.leadPreviewCard}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open lead ${lead.name}`}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/lead-details',
+                        params: { id: String(lead.id) },
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.leadPreviewBody,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <View style={styles.leadPreviewHeader}>
+                      <View style={styles.leadInitialsBadge}>
+                        <Text style={styles.leadInitialsText}>
+                          {getInitials(lead.name)}
+                        </Text>
+                      </View>
+                      <View style={styles.leadHeaderTitleCol}>
+                        <Text style={styles.leadPreviewName} numberOfLines={2}>
+                          {lead.name}
+                        </Text>
+                        <Text style={styles.leadPreviewPhone}>{lead.phone}</Text>
+                      </View>
+                      <LeadStatusBadge status={lead.status} compact />
+                    </View>
+
+                    <View style={styles.leadPreviewFooter}>
+                      <View style={styles.coursePill}>
+                        <Text style={styles.leadPreviewCourse} numberOfLines={1}>
+                          {lead.course_interest || 'General Enquiry'}
+                        </Text>
+                      </View>
+                      <Text style={styles.leadPreviewTime}>
+                        {formatRelativeTime(lead.updated_at || lead.created_at)}
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  {/* Interactive Quick Action Strip */}
+                  <View style={styles.leadQuickActionsRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Quick call ${lead.name}`}
+                      onPress={() => void handleQuickDial(lead)}
+                      style={({ pressed }) => [
+                        styles.leadQuickCallBtn,
+                        pressed && styles.buttonPressed,
+                      ]}
+                    >
+                      <Text style={styles.leadQuickCallText}>✆ Call</Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Log outcome for ${lead.name}`}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/log-call',
+                          params: {
+                            leadId: String(lead.id),
+                            leadName: lead.name,
+                            leadPhone: lead.phone,
+                          },
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.leadQuickActionBtn,
+                        pressed && styles.buttonPressed,
+                      ]}
+                    >
+                      <Text style={styles.leadQuickActionText}>Log Outcome</Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`View details for ${lead.name}`}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/lead-details',
+                          params: { id: String(lead.id) },
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.leadQuickDetailsBtn,
+                        pressed && styles.buttonPressed,
+                      ]}
+                    >
+                      <Text style={styles.leadQuickDetailsText}>Details ›</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -457,23 +818,28 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.background,
     },
     scrollContent: {
-      paddingHorizontal: 18,
-      paddingTop: 14,
-      paddingBottom: 32,
+      paddingTop: 12,
+      paddingBottom: 112,
+    },
+    responsiveContainer: {
+      width: '100%',
+      alignSelf: 'center',
     },
     topBar: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 16,
+      gap: 8,
     },
     brandRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
+      flex: 1,
     },
     appBrandText: {
-      fontSize: 12,
+      fontSize: 11.5,
       fontWeight: '800',
       letterSpacing: 1,
       color: colors.primary,
@@ -483,7 +849,29 @@ const createStyles = (colors: AppColors) =>
       fontSize: 22,
       fontWeight: '800',
       color: colors.text,
-      marginTop: 2,
+      marginTop: 1,
+    },
+    greetingTextCompact: {
+      fontSize: 19,
+    },
+    topActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    themeToggleBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    themeToggleText: {
+      fontSize: 16,
+      color: colors.secondary,
     },
     logoutPill: {
       paddingHorizontal: 13,
@@ -492,22 +880,33 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.dangerSoft,
     },
     logoutPillText: {
-      fontSize: 13,
+      fontSize: 12.5,
       fontWeight: '700',
       color: colors.danger,
     },
-    identityCard: {
+    heroDeckCard: {
       backgroundColor: colors.surface,
-      borderRadius: 16,
-      padding: 16,
+      borderRadius: 18,
       borderWidth: 1,
       borderColor: colors.border,
       marginBottom: 18,
+      overflow: 'hidden',
+      elevation: 2,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.05,
+      shadowRadius: 8,
+    },
+    identityCardInner: {
+      padding: 16,
     },
     identityHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 14,
+      gap: 12,
+    },
+    avatarWrapper: {
+      position: 'relative',
     },
     avatarCircle: {
       width: 52,
@@ -516,6 +915,17 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.primaryDark,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    onlineStatusDot: {
+      position: 'absolute',
+      bottom: 1,
+      right: 1,
+      width: 13,
+      height: 13,
+      borderRadius: 6.5,
+      backgroundColor: colors.success,
+      borderWidth: 2,
+      borderColor: colors.surface,
     },
     avatarText: {
       color: '#FFFFFF',
@@ -551,15 +961,134 @@ const createStyles = (colors: AppColors) =>
     employeeSubtext: {
       fontSize: 13,
       color: colors.secondary,
-      marginTop: 3,
+      marginTop: 2,
     },
     employeeContactText: {
       fontSize: 12,
       color: colors.muted,
-      marginTop: 3,
+      marginTop: 2,
+    },
+    profileChevron: {
+      fontSize: 22,
+      fontWeight: '600',
+      color: colors.muted,
+    },
+    dialerDeckStrip: {
+      backgroundColor: colors.surfaceMuted,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      padding: 14,
+      gap: 10,
+    },
+    dialerDeckMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    dialerDeckTitleGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      flex: 1,
+    },
+    dialerLiveDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    dialerDeckTitle: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.secondary,
+    },
+    dialerDeckCount: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
+      fontVariant: ['tabular-nums'],
+    },
+    dialerMiniProgressTrack: {
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+    },
+    dialerMiniProgressFill: {
+      height: '100%',
+      borderRadius: 3,
+      backgroundColor: colors.success,
+    },
+    autoDialerLaunchBtn: {
+      backgroundColor: colors.success,
+      borderRadius: 12,
+      paddingVertical: 13,
+      paddingHorizontal: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    autoDialerLaunchBtnText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
     },
     bannerWrap: {
       marginBottom: 16,
+    },
+    dialerResumeBanner: {
+      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: 14,
+      padding: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+      marginBottom: 16,
+    },
+    dialerResumeBannerWarning: {
+      backgroundColor: colors.warningSoft,
+      borderWidth: 1,
+      borderColor: colors.warning,
+      borderRadius: 14,
+      padding: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+      marginBottom: 16,
+    },
+    dialerBannerTextCol: {
+      flex: 1,
+    },
+    dialerBannerEyebrow: {
+      fontSize: 10.5,
+      fontWeight: '800',
+      color: colors.primary,
+      letterSpacing: 0.5,
+    },
+    dialerBannerEyebrowWarning: {
+      fontSize: 10.5,
+      fontWeight: '800',
+      color: colors.warning,
+      letterSpacing: 0.5,
+    },
+    dialerBannerTitle: {
+      fontSize: 14.5,
+      fontWeight: '800',
+      color: colors.text,
+      marginTop: 2,
+    },
+    dialerBannerSubtext: {
+      fontSize: 12.5,
+      color: colors.secondary,
+      marginTop: 2,
+    },
+    dialerBannerChevron: {
+      fontSize: 22,
+      fontWeight: '700',
+      color: colors.primary,
     },
     sectionHeaderRow: {
       flexDirection: 'row',
@@ -574,33 +1103,102 @@ const createStyles = (colors: AppColors) =>
       color: colors.text,
     },
     viewAllLink: {
-      fontSize: 13.5,
+      fontSize: 13,
       fontWeight: '700',
       color: colors.primary,
     },
     statsRowThree: {
       flexDirection: 'row',
       gap: 10,
-      marginBottom: 16,
+      marginBottom: 18,
     },
     statCardCompact: {
       flex: 1,
       backgroundColor: colors.surface,
       borderRadius: 14,
-      paddingVertical: 12,
-      paddingHorizontal: 10,
+      paddingVertical: 14,
+      paddingHorizontal: 8,
       borderWidth: 1,
       borderColor: colors.border,
       alignItems: 'center',
+      position: 'relative',
+      overflow: 'hidden',
+    },
+    statTopAccent: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: 3.5,
+    },
+    pipelineStripCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      marginBottom: 12,
+    },
+    pipelineHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 8,
+    },
+    pipelineTitle: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.secondary,
+    },
+    pipelineCountText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.muted,
+      fontVariant: ['tabular-nums'],
+    },
+    pipelineBarTrack: {
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: colors.surfaceMuted,
+      flexDirection: 'row',
+      overflow: 'hidden',
+      gap: 2,
+    },
+    pipelineSegment: {
+      height: '100%',
+      borderRadius: 4,
+    },
+    pipelineLegendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 8,
+    },
+    pipelineLegendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    pipelineLegendDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 3.5,
+    },
+    pipelineLegendText: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: colors.muted,
+      fontVariant: ['tabular-nums'],
     },
     statsGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 10,
-      marginBottom: 16,
+      marginBottom: 14,
     },
     statCard: {
-      flexBasis: '48%',
       flexGrow: 1,
       backgroundColor: colors.surface,
       borderRadius: 14,
@@ -609,10 +1207,21 @@ const createStyles = (colors: AppColors) =>
       borderWidth: 1,
       borderColor: colors.border,
     },
+    statCardHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    statCardArrow: {
+      fontSize: 18,
+      fontWeight: '600',
+      color: colors.muted,
+    },
     statValue: {
       fontSize: 22,
       fontWeight: '800',
       color: colors.text,
+      fontVariant: ['tabular-nums'],
     },
     statLabel: {
       fontSize: 12,
@@ -635,7 +1244,7 @@ const createStyles = (colors: AppColors) =>
     },
     primaryActionBtnText: {
       color: colors.onPrimary,
-      fontSize: 14,
+      fontSize: 13.5,
       fontWeight: '700',
     },
     secondaryActionBtn: {
@@ -655,7 +1264,7 @@ const createStyles = (colors: AppColors) =>
     },
     emptyCard: {
       backgroundColor: colors.surface,
-      borderRadius: 14,
+      borderRadius: 16,
       padding: 22,
       borderWidth: 1,
       borderColor: colors.border,
@@ -674,23 +1283,41 @@ const createStyles = (colors: AppColors) =>
       lineHeight: 18,
     },
     recentList: {
-      gap: 10,
+      gap: 12,
     },
     leadPreviewCard: {
       backgroundColor: colors.surface,
-      borderRadius: 14,
-      padding: 14,
+      borderRadius: 16,
       borderWidth: 1,
       borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    leadPreviewBody: {
+      padding: 14,
     },
     leadPreviewHeader: {
       flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+    },
+    leadInitialsBadge: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: colors.accentSoft,
       alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
+      justifyContent: 'center',
+      marginTop: 1,
+    },
+    leadInitialsText: {
+      fontSize: 13.5,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    leadHeaderTitleCol: {
+      flex: 1,
     },
     leadPreviewName: {
-      flex: 1,
       fontSize: 15.5,
       fontWeight: '700',
       color: colors.text,
@@ -699,23 +1326,75 @@ const createStyles = (colors: AppColors) =>
       fontSize: 13.5,
       fontWeight: '600',
       color: colors.secondary,
-      marginTop: 4,
+      marginTop: 2,
+      fontVariant: ['tabular-nums'],
     },
     leadPreviewFooter: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginTop: 8,
+      marginTop: 10,
       gap: 8,
     },
+    coursePill: {
+      backgroundColor: colors.surfaceMuted,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 8,
+      maxWidth: '68%',
+    },
     leadPreviewCourse: {
-      flex: 1,
-      fontSize: 12.5,
-      color: colors.muted,
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.secondary,
     },
     leadPreviewTime: {
       fontSize: 12,
       color: colors.muted,
+    },
+    leadQuickActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
+    },
+    leadQuickCallBtn: {
+      flex: 1,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRightWidth: StyleSheet.hairlineWidth,
+      borderRightColor: colors.border,
+    },
+    leadQuickCallText: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.success,
+    },
+    leadQuickActionBtn: {
+      flex: 1.15,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRightWidth: StyleSheet.hairlineWidth,
+      borderRightColor: colors.border,
+    },
+    leadQuickActionText: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    leadQuickDetailsBtn: {
+      flex: 0.9,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    leadQuickDetailsText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: colors.secondary,
     },
     buttonPressed: {
       opacity: 0.8,

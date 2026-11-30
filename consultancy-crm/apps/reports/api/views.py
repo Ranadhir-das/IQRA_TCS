@@ -7,7 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.api.permissions import IsAdminRole
+from apps.accounts.api.permissions import IsAdminRole, IsEmployeeRole
+from apps.leads.api.serializers import EmployeeLeadSerializer
 from apps.reports.exporters import (
     CSV_CONTENT_TYPE,
     XLSX_CONTENT_TYPE,
@@ -18,6 +19,7 @@ from apps.reports.exporters import (
 from apps.reports.services import (
     build_dashboard_summary,
     build_employee_performance_queryset,
+    build_employee_workspace_summary,
     build_export_dataset,
     format_period_metadata,
     resolve_kolkata_period,
@@ -27,6 +29,7 @@ from .serializers import (
     DashboardFilterSerializer,
     EmployeePerformanceFilterSerializer,
     EmployeePerformanceSerializer,
+    EmployeeWorkspaceSummaryFilterSerializer,
     ReportExportFilterSerializer,
     ReportPagination,
 )
@@ -190,3 +193,31 @@ class ReportExportView(APIView):
         response = HttpResponse(content, content_type=content_type)
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
+
+
+class EmployeeWorkspaceSummaryView(APIView):
+    """GET /api/v1/reports/employee-summary/ — Server-computed KPIs for the caller app."""
+
+    permission_classes = [IsAuthenticated, IsEmployeeRole]
+    allowed_query_params = frozenset({"outcome_code", "format"})
+    filter_params = frozenset({"outcome_code"})
+
+    def get(self, request):
+        raw_filters = _extract_single_value_query_params(
+            request,
+            allowed_query_params=self.allowed_query_params,
+            filter_params=self.filter_params,
+        )
+        serializer = EmployeeWorkspaceSummaryFilterSerializer(data=raw_filters)
+        serializer.is_valid(raise_exception=True)
+
+        summary = build_employee_workspace_summary(
+            employee=request.user,
+            outcome_code=serializer.validated_data.get("outcome_code"),
+        )
+        recent_leads_qs = summary.pop("recent_leads_qs")
+        summary["recent_leads"] = EmployeeLeadSerializer(
+            recent_leads_qs,
+            many=True,
+        ).data
+        return Response(summary, status=status.HTTP_200_OK)

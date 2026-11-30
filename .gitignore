@@ -11,6 +11,8 @@ local_settings.py
 # ─── Private Keys, Keystores & Service Accounts ──────────────────────────────
 *.jks
 *.keystore
+keystore.properties
+**/keystore.properties
 *.p8
 *.p12
 *.key
@@ -52,6 +54,9 @@ expo-env.d.ts
 *.orig.*
 caller-app/android/
 caller-app/ios/
+caller-app/modules/*/android/build/
+caller-app/modules/*/android/.gradle/
+caller-app/modules/*/android/.cxx/
 .metro-health-check*
 npm-debug.*
 yarn-debug.*

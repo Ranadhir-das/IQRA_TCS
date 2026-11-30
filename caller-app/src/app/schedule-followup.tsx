@@ -44,9 +44,11 @@ export default function ScheduleFollowUpScreen() {
     followUpId?: string;
     initialScheduledAt?: string;
     initialNotes?: string;
+    fromAutoDialer?: string;
   }>();
 
   const isReschedule = params.mode === 'reschedule' && Boolean(params.followUpId);
+  const isFromAutoDialer = params.fromAutoDialer === '1';
   const followUpId = Number(params.followUpId ?? 0);
   const leadId = Number(params.leadId ?? 0);
   const callId = params.callId ? Number(params.callId) : null;
@@ -152,7 +154,9 @@ export default function ScheduleFollowUpScreen() {
           {
             text: 'OK',
             onPress: () => {
-              if (isReschedule) {
+              if (isFromAutoDialer) {
+                router.navigate('/auto-dialer');
+              } else if (isReschedule) {
                 router.replace('/(tabs)/follow-ups');
               } else if (leadId > 0) {
                 router.replace({
@@ -180,11 +184,13 @@ export default function ScheduleFollowUpScreen() {
     }
   };
 
-  const fallbackHref = isReschedule
-    ? '/(tabs)/follow-ups'
-    : leadId > 0
-      ? `/lead-details?id=${leadId}`
-      : '/(tabs)/follow-ups';
+  const fallbackHref = isFromAutoDialer
+    ? '/auto-dialer'
+    : isReschedule
+      ? '/(tabs)/follow-ups'
+      : leadId > 0
+        ? `/lead-details?id=${leadId}`
+        : '/(tabs)/follow-ups';
 
   return (
     <SafeAreaView style={styles.safeArea}>

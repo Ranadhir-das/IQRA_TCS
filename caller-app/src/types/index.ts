@@ -269,3 +269,190 @@ export interface FollowUpListQueryParams {
   page?: number;
   page_size?: number;
 }
+
+// ─── Phase 3: Semi-Automatic Auto Dialer & Monthly Peer Appreciation ────────
+
+export type AutoDialerSessionStatus = 'idle' | 'active' | 'paused' | 'stopped';
+
+export type CallAttemptLifecycleState =
+  | 'PREPARED'
+  | 'COUNTDOWN'
+  | 'CALL_INITIATED'
+  | 'RINGING'
+  | 'OFFHOOK'
+  | 'CALL_ENDED'
+  | 'OUTCOME_PENDING'
+  | 'SUBMITTED'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export type CallDurationDetectionSource =
+  | 'DETECTED_CALL_STATE'
+  | 'MANUAL_FALLBACK'
+  | 'MANUAL_CORRECTION'
+  | 'AMBIGUOUS_FALLBACK';
+
+export type CallLaunchActionMode = 'ACTION_CALL' | 'ACTION_DIAL_FALLBACK';
+
+export type PermissionGrantState = 'granted' | 'denied' | 'never_ask_again';
+
+export interface AutoDialerPermissionSnapshot {
+  callPhone: PermissionGrantState;
+  readPhoneState: PermissionGrantState;
+  canDirectCall: boolean;
+  canDetectCallState: boolean;
+}
+
+export interface AutoDialerSkippedLead {
+  leadId: number;
+  reason: string;
+  skippedAtIso: string;
+}
+
+export interface AutoDialerAttemptDraft {
+  clientEventId: string;
+  leadId: number;
+  leadName: string;
+  normalizedPhone: string;
+  dialerOpenedAtIso: string;
+  returnedToAppAtIso: string | null;
+  suggestedDurationSeconds: number | null;
+  /** State machine lifecycle phase for the current outgoing attempt. */
+  attemptState?: CallAttemptLifecycleState;
+  /** Whether the call was launched via native ACTION_CALL or explicit ACTION_DIAL fallback. */
+  callActionMode?: CallLaunchActionMode;
+  /** Monotonic clock reading (ms) when native calling was initiated. */
+  callInitiatedMonotonicMs?: number | null;
+  /** Wall-clock ISO timestamp when native CALL_STATE_OFFHOOK was first observed. */
+  offhookStartedAtIso?: string | null;
+  /** Monotonic clock reading (ms) when native CALL_STATE_OFFHOOK was first observed. */
+  offhookMonotonicMs?: number | null;
+  /** Wall-clock ISO timestamp when native CALL_STATE_IDLE was observed after OFFHOOK. */
+  idleEndedAtIso?: string | null;
+  /** Monotonic clock reading (ms) when native CALL_STATE_IDLE was observed after OFFHOOK. */
+  idleMonotonicMs?: number | null;
+  /** Automatically detected duration in whole seconds from OFFHOOK -> IDLE. Null when not detected. */
+  detectedDurationSeconds?: number | null;
+  /** Provenance of the call duration (detected via call-state vs manual fallback/correction). */
+  durationSource?: CallDurationDetectionSource;
+  /** Human-readable explanation when automatic call duration detection was unavailable or ambiguous. */
+  detectionFailureReason?: string | null;
+  /** True if an incoming call (CALL_STATE_RINGING) interrupted or overlapped the outgoing attempt. */
+  interruptedByIncomingCall?: boolean;
+  selectedOutcomeCode?: string;
+  confirmedDurationSeconds?: number;
+  employeeNotes?: string;
+  frozenStartedAtIso?: string;
+  frozenEndedAtIso?: string;
+  lastError?: string | null;
+}
+
+export interface AutoDialerSessionState {
+  sessionId: string;
+  userId: number;
+  status: AutoDialerSessionStatus;
+  startedAtIso: string;
+  updatedAtIso: string;
+  eligibleStatuses: LeadStatus[];
+  queueLeadIds: number[];
+  currentLeadId: number | null;
+  completedLeadIds: number[];
+  skippedLeads: AutoDialerSkippedLead[];
+  activeAttemptDraft: AutoDialerAttemptDraft | null;
+}
+
+export interface AutoDialerProgressSummary {
+  totalQueued: number;
+  completedCount: number;
+  skippedCount: number;
+  remainingCount: number;
+}
+
+export interface PeerColleagueSummary {
+  id: number;
+  username: string;
+  full_name: string;
+  designation: string;
+}
+
+export interface GivenPeerReviewSummary {
+  id: number;
+  employee_id: number;
+  employee_username: string;
+  employee_full_name: string;
+  month: string;
+  score: number;
+  created_at: string;
+}
+
+export interface ReceivedPeerAppreciationAggregate {
+  month: string;
+  average_score: number | null;
+  review_count: number;
+}
+
+export interface PeerAppreciationStatusResponse {
+  month: string;
+  month_label: string;
+  is_eligible: boolean;
+  is_completed: boolean;
+  has_pending: boolean;
+  total_eligible_peers: number;
+  completed_count: number;
+  remaining_count: number;
+  pending_peers: PeerColleagueSummary[];
+  given_reviews: GivenPeerReviewSummary[];
+  received_appreciation: ReceivedPeerAppreciationAggregate;
+}
+
+export interface PeerAppreciationSubmitRequest {
+  employee_id: number;
+  score: number;
+  client_event_id?: string;
+}
+
+export interface PeerAppreciationSubmitResponse {
+  id: number;
+  employee_id: number;
+  employee_username: string;
+  employee_full_name: string;
+  month: string;
+  score: number;
+  client_event_id: string | null;
+  created_at: string;
+}
+
+export interface EmployeeWorkspaceSummaryResponse {
+  timezone: string;
+  server_date: string;
+  greeting: string;
+  leads: {
+    total_assigned: number;
+    new_count: number;
+    contacted_count: number;
+    interested_count: number;
+    not_interested_count: number;
+    converted_count: number;
+    pipeline_percentages: {
+      new_pct: number;
+      contacted_pct: number;
+      interested_pct: number;
+    };
+  };
+  follow_ups: {
+    pending_count: number;
+    overdue_count: number;
+    today_count: number;
+    upcoming_count: number;
+    completed_count: number;
+    cancelled_count: number;
+  };
+  calls: {
+    outcome_code: string | null;
+    total_calls: number;
+    today_calls_count: number;
+    total_talk_time_seconds: number;
+    average_duration_seconds: number;
+  };
+  recent_leads: EmployeeLead[];
+}

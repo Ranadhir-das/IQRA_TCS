@@ -2,7 +2,7 @@
   "expo": {
     "name": "IQRA TCS",
     "slug": "iqra-tcs-caller-app",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "iqra-tcs",
@@ -16,13 +16,13 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "permissions": [
-        "android.permission.INTERNET"
+        "android.permission.INTERNET",
+        "android.permission.CALL_PHONE",
+        "android.permission.READ_PHONE_STATE"
       ],
       "blockedPermissions": [
-        "android.permission.CALL_PHONE",
         "android.permission.READ_CALL_LOG",
         "android.permission.WRITE_CALL_LOG",
-        "android.permission.READ_PHONE_STATE",
         "android.permission.PROCESS_OUTGOING_CALLS",
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

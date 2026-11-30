@@ -846,3 +846,144 @@ def build_export_dataset(*, report_type: str, filters: dict) -> tuple[list[str],
         return headers, list(value_rows), f"iqra_tcs_followups_{date_suffix}"
 
     raise ValidationError({"report_type": "Unsupported report_type."})
+
+
+def build_employee_workspace_summary(
+    *,
+    employee: User,
+    outcome_code: str | None = None,
+) -> dict:
+    """Compute authoritative server-side KPI and pipeline summary for one active employee."""
+    now_local = timezone.now().astimezone(KOLKATA_TZ)
+    today_local = now_local.date()
+    today_midnight, tomorrow_midnight = kolkata_day_bounds(today_local)
+
+    hour_local = now_local.hour
+    if hour_local < 12:
+        greeting = "Good morning"
+    elif hour_local < 17:
+        greeting = "Good afternoon"
+    else:
+        greeting = "Good evening"
+
+    # 1. Active assigned leads aggregate
+    lead_agg = Lead.objects.filter(
+        assigned_to=employee,
+        is_archived=False,
+    ).aggregate(
+        total_assigned=Count("id"),
+        new_count=Count("id", filter=Q(status=Lead.Status.NEW)),
+        contacted_count=Count("id", filter=Q(status=Lead.Status.CONTACTED)),
+        interested_count=Count("id", filter=Q(status=Lead.Status.INTERESTED)),
+        not_interested_count=Count("id", filter=Q(status=Lead.Status.NOT_INTERESTED)),
+        converted_count=Count("id", filter=Q(status=Lead.Status.CONVERTED)),
+    )
+
+    new_count = int(lead_agg["new_count"] or 0)
+    contacted_count = int(lead_agg["contacted_count"] or 0)
+    interested_count = int(lead_agg["interested_count"] or 0)
+    active_pipeline_total = new_count + contacted_count + interested_count
+
+    if active_pipeline_total > 0:
+        new_pct = round((new_count / active_pipeline_total) * 100)
+        contacted_pct = round((contacted_count / active_pipeline_total) * 100)
+        interested_pct = max(0, 100 - new_pct - contacted_pct)
+    else:
+        new_pct = 0
+        contacted_pct = 0
+        interested_pct = 0
+
+    # 2. Employee follow-ups aggregate in Asia/Kolkata calendar bounds
+    followup_agg = FollowUp.objects.filter(owner=employee).aggregate(
+        pending_count=Count("id", filter=Q(status=FollowUp.Status.PENDING)),
+        overdue_count=Count(
+            "id",
+            filter=Q(
+                status=FollowUp.Status.PENDING,
+                scheduled_at__lt=today_midnight,
+            ),
+        ),
+        today_count=Count(
+            "id",
+            filter=Q(
+                status=FollowUp.Status.PENDING,
+                scheduled_at__gte=today_midnight,
+                scheduled_at__lt=tomorrow_midnight,
+            ),
+        ),
+        upcoming_count=Count(
+            "id",
+            filter=Q(
+                status=FollowUp.Status.PENDING,
+                scheduled_at__gte=tomorrow_midnight,
+            ),
+        ),
+        completed_count=Count("id", filter=Q(status=FollowUp.Status.COMPLETED)),
+        cancelled_count=Count("id", filter=Q(status=FollowUp.Status.CANCELLED)),
+    )
+
+    # 3. Employee call history aggregate (with optional outcome_code filter)
+    calls_qs = Call.objects.filter(caller=employee)
+    if outcome_code:
+        calls_qs = calls_qs.filter(outcome_code_snapshot=outcome_code)
+
+    call_agg = calls_qs.aggregate(
+        total_calls=Count("id"),
+        total_talk_time_seconds=Coalesce(
+            Sum("duration_seconds"),
+            0,
+            output_field=IntegerField(),
+        ),
+        today_calls_count=Count(
+            "id",
+            filter=Q(
+                started_at__gte=today_midnight,
+                started_at__lt=tomorrow_midnight,
+            ),
+        ),
+    )
+    total_calls = int(call_agg["total_calls"] or 0)
+    total_talk_time_seconds = int(call_agg["total_talk_time_seconds"] or 0)
+    average_duration_seconds = (
+        round(total_talk_time_seconds / total_calls) if total_calls > 0 else 0
+    )
+
+    recent_leads_qs = (
+        Lead.objects.filter(assigned_to=employee, is_archived=False)
+        .order_by("-created_at", "-id")[:5]
+    )
+
+    return {
+        "timezone": "Asia/Kolkata",
+        "server_date": today_local.isoformat(),
+        "greeting": greeting,
+        "leads": {
+            "total_assigned": int(lead_agg["total_assigned"] or 0),
+            "new_count": new_count,
+            "contacted_count": contacted_count,
+            "interested_count": interested_count,
+            "not_interested_count": int(lead_agg["not_interested_count"] or 0),
+            "converted_count": int(lead_agg["converted_count"] or 0),
+            "pipeline_percentages": {
+                "new_pct": new_pct,
+                "contacted_pct": contacted_pct,
+                "interested_pct": interested_pct,
+            },
+        },
+        "follow_ups": {
+            "pending_count": int(followup_agg["pending_count"] or 0),
+            "overdue_count": int(followup_agg["overdue_count"] or 0),
+            "today_count": int(followup_agg["today_count"] or 0),
+            "upcoming_count": int(followup_agg["upcoming_count"] or 0),
+            "completed_count": int(followup_agg["completed_count"] or 0),
+            "cancelled_count": int(followup_agg["cancelled_count"] or 0),
+        },
+        "calls": {
+            "outcome_code": outcome_code,
+            "total_calls": total_calls,
+            "today_calls_count": int(call_agg["today_calls_count"] or 0),
+            "total_talk_time_seconds": total_talk_time_seconds,
+            "average_duration_seconds": average_duration_seconds,
+        },
+        "recent_leads_qs": recent_leads_qs,
+    }

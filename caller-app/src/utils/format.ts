@@ -86,10 +86,17 @@ export function toExplicitOffsetIsoString(date: Date): string {
 }
 
 export function getInitials(fullName?: string, username?: string): string {
-  const source = (fullName || username || 'IQ').trim();
-  const parts = source.split(/\s+/).filter(Boolean);
+  const raw = (fullName || username || 'IQ').trim();
+  const cleaned = raw.replace(/\([^)]*\)/g, '').trim() || raw;
+  const parts = cleaned
+    .split(/\s+/)
+    .map((p) => p.replace(/[^A-Za-z0-9]/g, ''))
+    .filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
   }
-  return source.slice(0, 2).toUpperCase();
+  if (parts.length === 1 && parts[0].length >= 2) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
 }

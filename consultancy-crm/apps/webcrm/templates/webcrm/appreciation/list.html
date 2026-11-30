@@ -1,0 +1,259 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Peer Appreciation — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Peer Appreciation{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <h1 class="crm-page-title">Monthly Peer Appreciation</h1>
+    <div class="crm-page-subtitle">
+      Employee-to-employee Collaboration &amp; Support (1–10) audit &amp; monthly aggregates &middot; Current review cycle: <strong>{{ current_cycle_label }} ({{ current_cycle_month }})</strong>
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:employee-list' %}" class="btn btn-outline-secondary">
+      {% include "webcrm/partials/icon.html" with name="user-check" size="16" %}
+      <span>Calling team</span>
+    </a>
+  </div>
+</div>
+
+{% if filter_error %}
+  <div class="alert alert-danger mb-4">
+    {% include "webcrm/partials/icon.html" with name="alert-triangle" %}
+    <div>{{ filter_error }}</div>
+  </div>
+{% endif %}
+
+<!-- Summary KPI Row (Separate from Call/Lead Productivity Metrics) -->
+<div class="row mb-4">
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Active review month</div>
+        <div class="metric-value font-monospace">{{ filters.month|default:current_cycle_month }}</div>
+      </div>
+      <div class="metric-sub">
+        {% if filters.month %}Filtered review cycle{% else %}Previous completed calendar month (IST){% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Total peer ratings</div>
+        <div class="metric-value">{{ summary.total_submissions }}</div>
+      </div>
+      <div class="metric-sub">Matching current audit filters</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Average peer score</div>
+        <div class="metric-value text-primary">
+          {% if summary.overall_average_score is not None %}
+            {{ summary.overall_average_score|floatformat:2 }} / 10
+          {% else %}
+            &mdash;
+          {% endif %}
+        </div>
+      </div>
+      <div class="metric-sub">Rate Collaboration &amp; Support (1–10)</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Employees rated</div>
+        <div class="metric-value">{{ summary.employees_rated_count }}</div>
+      </div>
+      <div class="metric-sub">Distinct receivers in filtered set</div>
+    </div>
+  </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="{% url 'webcrm:peer-appreciation-list' %}" class="row align-items-end">
+      <div class="col-md-3">
+        <label for="appr-month" class="form-label">Review month (YYYY-MM)</label>
+        <select id="appr-month" name="month" class="form-select">
+          <option value="" {% if not filters.month %}selected{% endif %}>All review months</option>
+          {% for m in available_months %}
+            <option value="{{ m }}" {% if filters.month == m %}selected{% endif %}>
+              {{ m }}{% if m == current_cycle_month %} (Current Cycle){% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label for="appr-employee" class="form-label">Rated employee (receiver)</label>
+        <select id="appr-employee" name="employee_id" class="form-select">
+          <option value="" {% if not filters.employee_id %}selected{% endif %}>All employees</option>
+          {% for emp in employees %}
+            <option value="{{ emp.id }}" {% if filters.employee_id == emp.id %}selected{% endif %}>
+              {{ emp.get_full_name|default:emp.username }} (@{{ emp.username }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label for="appr-reviewer" class="form-label">Reviewer employee</label>
+        <select id="appr-reviewer" name="reviewer_id" class="form-select">
+          <option value="" {% if not filters.reviewer_id %}selected{% endif %}>All reviewers</option>
+          {% for emp in employees %}
+            <option value="{{ emp.id }}" {% if filters.reviewer_id == emp.id %}selected{% endif %}>
+              {{ emp.get_full_name|default:emp.username }} (@{{ emp.username }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <div class="d-flex gap-2">
+          <button type="submit" class="btn btn-primary">
+            {% include "webcrm/partials/icon.html" with name="filter" size="14" %}
+            <span>Apply</span>
+          </button>
+          <a href="{% url 'webcrm:peer-appreciation-list' %}" class="btn btn-outline-secondary">Reset</a>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Monthly Average Rating Per Employee -->
+<div class="card mb-4">
+  <div class="card-header">
+    <div class="card-header-title">
+      <span>Average peer rating per employee</span>
+      <span class="crm-mono-tag">{{ employee_aggregates|length }} employees</span>
+    </div>
+    <span class="card-header-sub">Employees see only their own aggregate score; individual reviewer identities are admin-only</span>
+  </div>
+  <div class="card-body-flush">
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Employee</th>
+            <th class="text-end">Average Score (out of 10)</th>
+            <th class="text-end">Review Count</th>
+            <th class="text-end">Audit</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in employee_aggregates %}
+            <tr>
+              <td>
+                <a href="{% url 'webcrm:employee-detail' row.employee_id %}" class="fw-medium">{{ row.employee_name_snapshot }}</a>
+                <div class="small text-muted font-monospace">@{{ row.employee_username_snapshot }}</div>
+              </td>
+              <td class="text-end fw-semibold">
+                <span class="badge bg-info">{{ row.average_score|floatformat:2 }} / 10</span>
+              </td>
+              <td class="text-end fw-medium">{{ row.review_count }}</td>
+              <td class="text-end">
+                <a href="{% url 'webcrm:peer-appreciation-list' %}?employee_id={{ row.employee_id }}{% if filters.month %}&amp;month={{ filters.month|urlencode }}{% endif %}"
+                   class="btn btn-sm btn-outline-primary">
+                  Inspect ratings
+                </a>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="4">
+                {% include "webcrm/partials/empty_state.html" with icon="user-check" title="No peer appreciation aggregates for current filter" description="Ratings submitted by employees during the monthly review cycle will appear here." %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Individual Submission Audit Table (Admin Only) -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">
+      <span>Individual peer appreciation submissions</span>
+      <span class="crm-mono-tag">{{ page_obj.paginator.count }} total</span>
+    </div>
+    <span class="card-header-sub">Immutable historical records with preserved employee name and username snapshots</span>
+  </div>
+  <div class="card-body-flush">
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Review Month</th>
+            <th>Reviewer (From)</th>
+            <th>Rated Colleague (To)</th>
+            <th class="text-end">Collaboration &amp; Support Score</th>
+            <th class="text-end">Submitted At (IST)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in page_obj.object_list %}
+            <tr>
+              <td class="font-monospace fw-medium">{{ item.month }}</td>
+              <td>
+                <a href="{% url 'webcrm:employee-detail' item.reviewer_id %}" class="fw-medium">{{ item.reviewer_name_snapshot }}</a>
+                <div class="small text-muted font-monospace">@{{ item.reviewer_username_snapshot }}</div>
+              </td>
+              <td>
+                <a href="{% url 'webcrm:employee-detail' item.employee_id %}" class="fw-medium">{{ item.employee_name_snapshot }}</a>
+                <div class="small text-muted font-monospace">@{{ item.employee_username_snapshot }}</div>
+              </td>
+              <td class="text-end">
+                <span class="badge {% if item.score >= 8 %}bg-success{% elif item.score >= 5 %}bg-info{% else %}bg-warning{% endif %}">
+                  {{ item.score }} / 10
+                </span>
+              </td>
+              <td class="text-end font-monospace text-muted">{{ item.created_at|date:"Y-m-d H:i" }}</td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="5">
+                {% include "webcrm/partials/empty_state.html" with icon="users" title="No individual peer ratings match the current filters" description="Adjust the month, receiver, or reviewer filter above." %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_obj.paginator.num_pages > 1 %}
+    <div class="crm-pagination-bar">
+      <span class="small text-muted tabular-nums">
+        Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} submissions
+      </span>
+      <ul class="pagination">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}{% if filters.month %}&amp;month={{ filters.month|urlencode }}{% endif %}{% if filters.employee_id %}&amp;employee_id={{ filters.employee_id }}{% endif %}{% if filters.reviewer_id %}&amp;reviewer_id={{ filters.reviewer_id }}{% endif %}">
+              {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
+              <span>Previous</span>
+            </a>
+          </li>
+        {% endif %}
+        <li class="page-item active">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}{% if filters.month %}&amp;month={{ filters.month|urlencode }}{% endif %}{% if filters.employee_id %}&amp;employee_id={{ filters.employee_id }}{% endif %}{% if filters.reviewer_id %}&amp;reviewer_id={{ filters.reviewer_id }}{% endif %}">
+              <span>Next</span>
+              {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
+            </a>
+          </li>
+        {% endif %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

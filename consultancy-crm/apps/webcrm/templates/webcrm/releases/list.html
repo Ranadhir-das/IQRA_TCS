@@ -1,0 +1,243 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Caller App Updates — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Caller App Updates{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <h1 class="crm-page-title">Android In-App Updates</h1>
+    <div class="crm-page-subtitle">
+      Upload signed <code>com.iqracentral.tcs.caller</code> APKs to deliver verified in-app updates directly inside the IQRA TCS mobile app.
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'public-app-download' %}" target="_blank" rel="noopener" class="btn btn-outline-primary">
+      {% include "webcrm/partials/icon.html" with name="download" size="16" %}
+      <span>New-User Download Page (/download/)</span>
+    </a>
+  </div>
+</div>
+
+<!-- Summary KPI Row -->
+<div class="row mb-4">
+  <div class="col-md-4">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Active Published Version</div>
+        <div class="metric-value text-primary">
+          {% if published_release %}
+            v{{ published_release.version_name }} <span class="text-muted small">(Build {{ published_release.version_code }})</span>
+          {% else %}
+            Not Published
+          {% endif %}
+        </div>
+      </div>
+      <div class="metric-sub">
+        {% if published_release %}
+          Package: <code>{{ published_release.package_name }}</code>
+        {% else %}
+          Upload and publish a signed release APK below
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Update Policy</div>
+        <div class="metric-value">
+          {% if published_release %}
+            {% if published_release.mandatory %}Mandatory{% else %}Optional{% endif %}
+          {% else %}
+            &mdash;
+          {% endif %}
+        </div>
+      </div>
+      <div class="metric-sub">
+        {% if published_release %}
+          Minimum supported build: <strong>{{ published_release.minimum_version_code }}</strong>
+        {% else %}
+          Controls whether employees must update immediately
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Verified Checksum (SHA-256)</div>
+        <div class="metric-value font-monospace" style="font-size: 1rem;">
+          {% if published_release %}
+            {{ published_release.sha256|slice:":16" }}&hellip;
+          {% else %}
+            &mdash;
+          {% endif %}
+        </div>
+      </div>
+      <div class="metric-sub">
+        {% if published_release %}
+          {{ published_release.file_size_mb }} MB &middot; Verified on device before install
+        {% else %}
+          Automatically computed on APK upload
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row">
+  <!-- Upload Form -->
+  <div class="col-lg-5 mb-4">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="h6 mb-0">Publish New Signed APK</h2>
+      </div>
+      <div class="card-body">
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger mb-3">
+            {% include "webcrm/partials/icon.html" with name="alert-triangle" %}
+            <div>
+              {% for err in form.non_field_errors %}{{ err }}{% endfor %}
+            </div>
+          </div>
+        {% endif %}
+
+        <form method="post" action="{% url 'webcrm:app-release-upload' %}" enctype="multipart/form-data">
+          {% csrf_token %}
+          <div class="mb-3">
+            <label class="form-label fw-semibold" for="{{ form.apk_file.id_for_label }}">Signed Release APK (.apk)</label>
+            {{ form.apk_file }}
+            {% if form.apk_file.errors %}
+              <div class="text-danger small mt-1">{{ form.apk_file.errors|join:", " }}</div>
+            {% endif %}
+            <div class="form-text">
+              Version name, build number (<code>versionCode</code>), SDK bounds, APK v2 signature, and SHA-256 hash are extracted automatically.
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label fw-semibold" for="{{ form.minimum_version_code.id_for_label }}">Minimum Supported Build Number</label>
+            {{ form.minimum_version_code }}
+            {% if form.minimum_version_code.errors %}
+              <div class="text-danger small mt-1">{{ form.minimum_version_code.errors|join:", " }}</div>
+            {% endif %}
+            <div class="form-text">
+              Devices running a build older than this number will be required to update immediately.
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label fw-semibold" for="{{ form.release_notes.id_for_label }}">What's New (Release Notes)</label>
+            {{ form.release_notes }}
+            {% if form.release_notes.errors %}
+              <div class="text-danger small mt-1">{{ form.release_notes.errors|join:", " }}</div>
+            {% endif %}
+          </div>
+
+          <div class="form-check mb-2">
+            {{ form.mandatory }}
+            <label class="form-check-label" for="{{ form.mandatory.id_for_label }}">
+              Require all employees to install this update (Mandatory)
+            </label>
+          </div>
+
+          <div class="form-check mb-4">
+            {{ form.publish_now }}
+            <label class="form-check-label" for="{{ form.publish_now.id_for_label }}">
+              Publish immediately as the active in-app update
+            </label>
+          </div>
+
+          <button type="submit" class="btn btn-primary w-100">
+            {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
+            <span>Verify &amp; Upload APK Release</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Release History Table -->
+  <div class="col-lg-7 mb-4">
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h2 class="h6 mb-0">Uploaded Builds</h2>
+        <span class="badge bg-secondary">{{ releases|length }} total</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Version</th>
+              <th>Policy</th>
+              <th>Size &amp; SHA-256</th>
+              <th>Status</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rel in releases %}
+              <tr>
+                <td>
+                  <div class="fw-semibold">v{{ rel.version_name }}</div>
+                  <div class="small text-muted">Build {{ rel.version_code }} &middot; API {{ rel.min_sdk_version }}+</div>
+                </td>
+                <td>
+                  {% if rel.mandatory %}
+                    <span class="badge bg-warning text-dark">Mandatory</span>
+                  {% else %}
+                    <span class="badge bg-light text-dark border">Optional</span>
+                  {% endif %}
+                  <div class="small text-muted mt-1">Min build: {{ rel.minimum_version_code }}</div>
+                </td>
+                <td>
+                  <div>{{ rel.file_size_mb }} MB</div>
+                  <code class="small text-muted" title="{{ rel.sha256 }}">{{ rel.sha256|slice:":12" }}&hellip;</code>
+                </td>
+                <td>
+                  {% if rel.is_published %}
+                    <span class="badge bg-success">Published</span>
+                  {% else %}
+                    <span class="badge bg-secondary">Inactive</span>
+                  {% endif %}
+                </td>
+                <td class="text-end">
+                  <div class="d-inline-flex gap-2">
+                    <form method="post" action="{% url 'webcrm:app-release-mandatory-toggle' rel.pk %}">
+                      {% csrf_token %}
+                      <button type="submit" class="btn btn-sm btn-outline-secondary">
+                        {% if rel.mandatory %}Make Optional{% else %}Make Mandatory{% endif %}
+                      </button>
+                    </form>
+                    <form method="post" action="{% url 'webcrm:app-release-publish-toggle' rel.pk %}">
+                      {% csrf_token %}
+                      {% if rel.is_published %}
+                        <button type="submit"
+                                class="btn btn-sm btn-outline-danger"
+                                data-confirm="Unpublish Build {{ rel.version_code }}? In-app update checks will report unconfigured until a release is published.">
+                          Unpublish
+                        </button>
+                      {% else %}
+                        <button type="submit" class="btn btn-sm btn-primary">
+                          Publish
+                        </button>
+                      {% endif %}
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="5" class="text-center text-muted py-5">
+                  No Android APK builds uploaded yet.
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

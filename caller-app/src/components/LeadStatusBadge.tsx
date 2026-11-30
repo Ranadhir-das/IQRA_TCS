@@ -40,6 +40,13 @@ export function LeadStatusBadge({ status, compact = false }: LeadStatusBadgeProp
         { backgroundColor: toneColors.bg },
       ]}
     >
+      <View
+        style={[
+          styles.dot,
+          compact && styles.dotCompact,
+          { backgroundColor: toneColors.fg },
+        ]}
+      />
       <Text
         style={[
           styles.badgeText,
@@ -57,14 +64,28 @@ export function LeadStatusBadge({ status, compact = false }: LeadStatusBadgeProp
 const createStyles = (_colors: AppColors) =>
   StyleSheet.create({
     badge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: 999,
       alignSelf: 'flex-start',
     },
     badgeCompact: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
+      gap: 5,
+      paddingHorizontal: 9,
+      paddingVertical: 3.5,
+    },
+    dot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    dotCompact: {
+      width: 5,
+      height: 5,
+      borderRadius: 2.5,
     },
     badgeText: {
       fontSize: 12,

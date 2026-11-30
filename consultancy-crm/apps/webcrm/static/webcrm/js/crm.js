@@ -202,6 +202,69 @@
         return;
       }
     }
+
+    /* Quick date range preset pill on Dashboard */
+    var presetBtn = event.target.closest("[data-date-preset]");
+    if (presetBtn) {
+      event.preventDefault();
+      var fromInput = document.getElementById("filter-date-from");
+      var toInput = document.getElementById("filter-date-to");
+      var filterForm = document.getElementById("dashboard-filter-form");
+      if (fromInput && toInput) {
+        fromInput.value = presetBtn.getAttribute("data-date-from") || "";
+        toInput.value = presetBtn.getAttribute("data-date-to") || "";
+      }
+      document.querySelectorAll("[data-date-preset]").forEach(function (el) {
+        el.classList.toggle("is-active", el === presetBtn);
+      });
+      if (filterForm) {
+        if (typeof filterForm.requestSubmit === "function") {
+          filterForm.requestSubmit();
+        } else {
+          filterForm.submit();
+        }
+      }
+      return;
+    }
+
+    /* Interactive chart view-filter tabs on Dashboard */
+    var chartTab = event.target.closest("[data-chart-filter]");
+    if (chartTab) {
+      event.preventDefault();
+      var selectedGroup = chartTab.getAttribute("data-chart-filter") || "all";
+      document.querySelectorAll("[data-chart-filter]").forEach(function (tab) {
+        var active = tab === chartTab;
+        tab.classList.toggle("is-active", active);
+        tab.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      document.querySelectorAll("[data-chart-panel]").forEach(function (panel) {
+        var panelGroup = panel.getAttribute("data-chart-panel");
+        var show = selectedGroup === "all" || panelGroup === selectedGroup;
+        panel.style.display = show ? "" : "none";
+      });
+      return;
+    }
+  });
+
+  /* 5b. Interactive Chart Hover Tooltip */
+  document.addEventListener("mousemove", function (event) {
+    var tooltipEl = document.getElementById("crm-chart-tooltip");
+    if (!tooltipEl) return;
+    var trigger = event.target.closest ? event.target.closest("[data-chart-tooltip]") : null;
+    if (!trigger) {
+      tooltipEl.classList.remove("is-visible");
+      tooltipEl.setAttribute("aria-hidden", "true");
+      return;
+    }
+    var text = trigger.getAttribute("data-chart-tooltip");
+    if (!text) return;
+    tooltipEl.textContent = text;
+    tooltipEl.classList.add("is-visible");
+    tooltipEl.setAttribute("aria-hidden", "false");
+    var x = Math.min(window.innerWidth - 220, event.clientX + 14);
+    var y = Math.max(12, event.clientY - 36);
+    tooltipEl.style.left = x + "px";
+    tooltipEl.style.top = y + "px";
   });
 
   document.addEventListener("change", function (event) {
@@ -262,9 +325,39 @@
   });
 
   /* 6. Progressive HTMX-compatible [hx-get] form & link handler */
+  function syncDashboardExportLinks() {
+    var fromInput = document.getElementById("filter-date-from");
+    var toInput = document.getElementById("filter-date-to");
+    var empSelect = document.getElementById("filter-employee");
+    if (!fromInput || !toInput) return;
+    var df = fromInput.value || "";
+    var dt = toInput.value || "";
+    var emp = empSelect ? empSelect.value || "" : "";
+    document.querySelectorAll("[data-export-base]").forEach(function (link) {
+      var base = link.getAttribute("data-export-base");
+      var rtype = link.getAttribute("data-report-type");
+      var fmt = link.getAttribute("data-export-format");
+      if (!base || !rtype || !fmt) return;
+      var q = new URLSearchParams();
+      q.set("report_type", rtype);
+      q.set("export_format", fmt);
+      if (df) q.set("date_from", df);
+      if (dt) q.set("date_to", dt);
+      if (emp) {
+        if (rtype === "leads") {
+          q.set("assigned_to", emp);
+        } else {
+          q.set("employee_id", emp);
+        }
+      }
+      link.setAttribute("href", base + "?" + q.toString());
+    });
+  }
+
   document.addEventListener("submit", function (event) {
     var form = event.target;
     if (!form || !form.hasAttribute("hx-get")) return;
+    syncDashboardExportLinks();
     var hxUrl = form.getAttribute("hx-get");
     var hxTargetSelector = form.getAttribute("hx-target");
     if (!hxUrl || !hxTargetSelector) return;

@@ -160,6 +160,383 @@
   </div>
 </div>
 
+<!-- Section 2.5: Interactive Visual Analytics Hub (Donut, Pie & Bar Charts) -->
+<div class="crm-section-header mt-2">
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <h2 class="crm-section-title">Visual analytics &amp; performance charts</h2>
+    <span class="crm-mono-tag">{{ summary.period.date_from }} &rarr; {{ summary.period.date_to }}</span>
+  </div>
+  <div class="crm-chart-filter-tabs" role="tablist" aria-label="Filter analytics charts">
+    <button type="button" class="crm-chart-tab is-active" data-chart-filter="all" role="tab" aria-selected="true">All charts</button>
+    <button type="button" class="crm-chart-tab" data-chart-filter="leads" role="tab" aria-selected="false">Lead donut</button>
+    <button type="button" class="crm-chart-tab" data-chart-filter="calls" role="tab" aria-selected="false">Outcome pie &amp; trend bar</button>
+    <button type="button" class="crm-chart-tab" data-chart-filter="team" role="tab" aria-selected="false">Follow-up donut &amp; team bar</button>
+  </div>
+</div>
+
+<!-- Row A: Lead Pipeline Donut Chart + Call Outcomes Pie Chart + Follow-Up SLA Donut Chart -->
+<div class="row mb-4" id="crm-visual-charts-grid">
+  <!-- 1. Lead Pipeline Donut Chart -->
+  <div class="col-lg-4 mb-3 mb-lg-0" data-chart-panel="leads">
+    <div class="card crm-chart-card">
+      <div class="card-header">
+        <div>
+          <div class="card-header-title">Lead pipeline donut</div>
+          <div class="card-header-sub">
+            {% if summary.leads.filtered_employee_leads %}
+              Assigned active leads by stage
+            {% else %}
+              Active leads by lifecycle stage
+            {% endif %}
+          </div>
+        </div>
+        <span class="crm-kpi-pill crm-kpi-pill--emerald" title="Conversion rate">
+          {{ analytics.lead_donut.conversion_rate_pct }}% converted
+        </span>
+      </div>
+      <div class="card-body">
+        <div class="crm-donut-layout">
+          <div class="crm-svg-chart-wrap">
+            <svg viewBox="0 0 200 200" class="crm-svg-donut" role="img" aria-label="Lead pipeline donut chart">
+              <circle cx="100" cy="100" r="74" fill="none" stroke="#eef1f6" stroke-width="26"></circle>
+              {% for seg in analytics.lead_donut.segments %}
+                {% if seg.count > 0 %}
+                  <circle cx="100" cy="100" r="74"
+                          fill="none"
+                          stroke="{{ seg.color }}"
+                          stroke-width="26"
+                          stroke-dasharray="{{ seg.dash_array }}"
+                          stroke-dashoffset="{{ seg.dash_offset }}"
+                          class="crm-chart-segment"
+                          data-chart-tooltip="{{ seg.label }}: {{ seg.count }} leads ({{ seg.pct }}%)">
+                    <title>{{ seg.label }}: {{ seg.count }} ({{ seg.pct }}%)</title>
+                  </circle>
+                {% endif %}
+              {% endfor %}
+            </svg>
+            <div class="crm-donut-center">
+              <div class="crm-donut-center-value tabular-nums">{{ analytics.lead_donut.total }}</div>
+              <div class="crm-donut-center-label">Active leads</div>
+            </div>
+          </div>
+
+          <div class="crm-chart-legend">
+            {% for seg in analytics.lead_donut.segments %}
+              <div class="crm-legend-row">
+                <div class="crm-legend-label-wrap">
+                  <span class="crm-legend-swatch" style="background-color: {{ seg.color }};"></span>
+                  <span class="crm-legend-name">{{ seg.label }}</span>
+                </div>
+                <div class="crm-legend-metrics tabular-nums">
+                  <span class="crm-legend-count">{{ seg.count }}</span>
+                  <span class="crm-legend-pct">{{ seg.pct }}%</span>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="crm-chart-footer-kpis">
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Engaged share</span>
+            <span class="crm-mini-stat-value text-primary tabular-nums">{{ analytics.lead_donut.engaged_rate_pct }}%</span>
+          </div>
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Interested</span>
+            <span class="crm-mini-stat-value tabular-nums">{{ analytics.lead_donut.interested_count }}</span>
+          </div>
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Converted</span>
+            <span class="crm-mini-stat-value text-success tabular-nums">{{ analytics.lead_donut.converted_count }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Call Outcomes Pie Chart -->
+  <div class="col-lg-4 mb-3 mb-lg-0" data-chart-panel="calls">
+    <div class="card crm-chart-card">
+      <div class="card-header">
+        <div>
+          <div class="card-header-title">Call outcomes pie chart</div>
+          <div class="card-header-sub">Period outcome share ({{ analytics.outcome_pie.total }} calls)</div>
+        </div>
+        <span class="crm-kpi-pill crm-kpi-pill--blue" title="Total talk time in period">
+          {{ analytics.outcome_pie.talk_time_human }} talk time
+        </span>
+      </div>
+      <div class="card-body">
+        <div class="crm-donut-layout">
+          <div class="crm-svg-chart-wrap">
+            <svg viewBox="0 0 200 200" class="crm-svg-pie" role="img" aria-label="Call outcomes pie chart">
+              {% if analytics.outcome_pie.total > 0 %}
+                {% for slice in analytics.outcome_pie.slices %}
+                  {% if slice.count > 0 %}
+                    {% if slice.is_full_circle %}
+                      <circle cx="100" cy="100" r="86"
+                              fill="{{ slice.color }}"
+                              stroke="#ffffff"
+                              stroke-width="2"
+                              class="crm-chart-slice"
+                              data-chart-tooltip="{{ slice.label }}: {{ slice.count }} calls ({{ slice.pct }}%)">
+                        <title>{{ slice.label }}: {{ slice.count }} calls ({{ slice.pct }}%)</title>
+                      </circle>
+                    {% else %}
+                      <path d="{{ slice.path_d }}"
+                            fill="{{ slice.color }}"
+                            stroke="#ffffff"
+                            stroke-width="2"
+                            class="crm-chart-slice"
+                            data-chart-tooltip="{{ slice.label }}: {{ slice.count }} calls ({{ slice.pct }}%)">
+                        <title>{{ slice.label }}: {{ slice.count }} calls ({{ slice.pct }}%)</title>
+                      </path>
+                    {% endif %}
+                  {% endif %}
+                {% endfor %}
+              {% else %}
+                <circle cx="100" cy="100" r="82" fill="#f8fafc" stroke="#e2e8f0" stroke-width="12" stroke-dasharray="10 6"></circle>
+                <text x="100" y="96" text-anchor="middle" fill="#6b7487" font-size="13" font-weight="600">0 calls</text>
+                <text x="100" y="114" text-anchor="middle" fill="#94a3b8" font-size="11">in period</text>
+              {% endif %}
+            </svg>
+          </div>
+
+          <div class="crm-chart-legend">
+            {% for slice in analytics.outcome_pie.slices %}
+              <div class="crm-legend-row">
+                <div class="crm-legend-label-wrap">
+                  <span class="crm-legend-swatch" style="background-color: {{ slice.color }};"></span>
+                  <span class="crm-legend-name" title="{{ slice.code }}">{{ slice.label }}</span>
+                </div>
+                <div class="crm-legend-metrics tabular-nums">
+                  <span class="crm-legend-count">{{ slice.count }}</span>
+                  <span class="crm-legend-pct">{{ slice.pct }}%</span>
+                </div>
+              </div>
+            {% empty %}
+              <div class="small text-muted py-2">No calls logged in the selected date window.</div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="crm-chart-footer-kpis">
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Total calls</span>
+            <span class="crm-mini-stat-value tabular-nums">{{ analytics.outcome_pie.total }}</span>
+          </div>
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Unique leads</span>
+            <span class="crm-mini-stat-value text-primary tabular-nums">{{ summary.calls.unique_leads_called }}</span>
+          </div>
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Avg duration</span>
+            <span class="crm-mini-stat-value tabular-nums">{{ analytics.outcome_pie.avg_duration_human }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Follow-Up Schedule & SLA Donut Chart -->
+  <div class="col-lg-4" data-chart-panel="team">
+    <div class="card crm-chart-card">
+      <div class="card-header">
+        <div>
+          <div class="card-header-title">Follow-up compliance donut</div>
+          <div class="card-header-sub">Pending queue &amp; period completion</div>
+        </div>
+        <span class="crm-kpi-pill {% if summary.follow_ups.overdue > 0 %}crm-kpi-pill--amber{% else %}crm-kpi-pill--emerald{% endif %}">
+          {{ analytics.followup_donut.completion_rate_pct }}% resolved
+        </span>
+      </div>
+      <div class="card-body">
+        <div class="crm-donut-layout">
+          <div class="crm-svg-chart-wrap">
+            <svg viewBox="0 0 200 200" class="crm-svg-donut" role="img" aria-label="Follow-up compliance donut chart">
+              <circle cx="100" cy="100" r="74" fill="none" stroke="#eef1f6" stroke-width="26"></circle>
+              {% for seg in analytics.followup_donut.segments %}
+                {% if seg.count > 0 %}
+                  <circle cx="100" cy="100" r="74"
+                          fill="none"
+                          stroke="{{ seg.color }}"
+                          stroke-width="26"
+                          stroke-dasharray="{{ seg.dash_array }}"
+                          stroke-dashoffset="{{ seg.dash_offset }}"
+                          class="crm-chart-segment"
+                          data-chart-tooltip="{{ seg.label }}: {{ seg.count }} ({{ seg.pct }}%)">
+                    <title>{{ seg.label }}: {{ seg.count }} ({{ seg.pct }}%)</title>
+                  </circle>
+                {% endif %}
+              {% endfor %}
+            </svg>
+            <div class="crm-donut-center">
+              <div class="crm-donut-center-value tabular-nums">{{ analytics.followup_donut.pending_total }}</div>
+              <div class="crm-donut-center-label">Pending now</div>
+            </div>
+          </div>
+
+          <div class="crm-chart-legend">
+            {% for seg in analytics.followup_donut.segments %}
+              <div class="crm-legend-row">
+                <div class="crm-legend-label-wrap">
+                  <span class="crm-legend-swatch" style="background-color: {{ seg.color }};"></span>
+                  <span class="crm-legend-name">{{ seg.label }}</span>
+                </div>
+                <div class="crm-legend-metrics tabular-nums">
+                  <span class="crm-legend-count">{{ seg.count }}</span>
+                  <span class="crm-legend-pct">{{ seg.pct }}%</span>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="crm-chart-footer-kpis">
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Overdue</span>
+            <span class="crm-mini-stat-value {% if summary.follow_ups.overdue > 0 %}text-danger{% endif %} tabular-nums">{{ summary.follow_ups.overdue }}</span>
+          </div>
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Due today</span>
+            <span class="crm-mini-stat-value text-warning tabular-nums">{{ summary.follow_ups.due_today }}</span>
+          </div>
+          <div class="crm-mini-stat">
+            <span class="crm-mini-stat-label">Completed</span>
+            <span class="crm-mini-stat-value text-success tabular-nums">{{ summary.follow_ups.completed_in_period }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Row B: Daily Call Volume Vertical Bar Chart + Team Multi-Metric Horizontal Bar Chart -->
+<div class="row mb-4">
+  <!-- 4. Daily Calling Activity Vertical Column Bar Chart -->
+  <div class="col-lg-7 mb-3 mb-lg-0" data-chart-panel="calls">
+    <div class="card crm-chart-card" role="region" aria-label="Daily call volume vertical bar chart" style="height: 100%;">
+      <div class="card-header">
+        <div>
+          <div class="card-header-title">Daily call volume &amp; unique leads bar chart</div>
+          <div class="card-header-sub">
+            Paired vertical bars by IST date ({{ analytics.daily_bar_chart.active_days_count }} active calling day{{ analytics.daily_bar_chart.active_days_count|pluralize }})
+          </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3">
+          <span class="crm-bar-key"><span class="crm-bar-key-dot crm-bar-key-dot--calls"></span>Total calls</span>
+          <span class="crm-bar-key"><span class="crm-bar-key-dot crm-bar-key-dot--unique"></span>Unique leads</span>
+        </div>
+      </div>
+      <div class="card-body">
+        {% if analytics.daily_bar_chart.bars %}
+          <div class="crm-vbar-summary-strip mb-3">
+            <div class="crm-vbar-stat">
+              <span class="crm-vbar-stat-label">Peak day volume</span>
+              <span class="crm-vbar-stat-val tabular-nums">
+                {{ analytics.daily_bar_chart.peak_day.total_calls }} calls
+                <span class="text-muted small">({{ analytics.daily_bar_chart.peak_day.date }})</span>
+              </span>
+            </div>
+            <div class="crm-vbar-stat">
+              <span class="crm-vbar-stat-label">Avg / active day</span>
+              <span class="crm-vbar-stat-val tabular-nums">{{ analytics.daily_bar_chart.avg_daily_calls }} calls</span>
+            </div>
+            <div class="crm-vbar-stat">
+              <span class="crm-vbar-stat-label">Period talk time</span>
+              <span class="crm-vbar-stat-val tabular-nums">{{ analytics.outcome_pie.talk_time_human }}</span>
+            </div>
+          </div>
+
+          <div class="crm-vbar-scroll">
+            <div class="crm-vbar-stage" role="img" aria-label="Daily call volume vertical bar chart">
+              <div class="crm-vbar-gridlines" aria-hidden="true">
+                <div class="crm-vbar-gridline"><span>{{ analytics.daily_bar_chart.max_calls }}</span></div>
+                <div class="crm-vbar-gridline"><span></span></div>
+                <div class="crm-vbar-gridline"><span></span></div>
+                <div class="crm-vbar-gridline"><span>0</span></div>
+              </div>
+              <div class="crm-vbar-columns">
+                {% for bar in analytics.daily_bar_chart.bars %}
+                  <div class="crm-vbar-col {% if bar.is_peak %}is-peak{% endif %}"
+                       data-chart-tooltip="{{ bar.date }}: {{ bar.total_calls }} calls, {{ bar.unique_leads_called }} unique leads ({{ bar.duration_human }})">
+                    <div class="crm-vbar-val tabular-nums">{{ bar.total_calls }}</div>
+                    <div class="crm-vbar-pair">
+                      <div class="crm-vbar-fill crm-vbar-fill--calls"
+                           style="height: {{ bar.calls_height_pct }}%;"
+                           title="{{ bar.date }} — Total calls: {{ bar.total_calls }}"></div>
+                      <div class="crm-vbar-fill crm-vbar-fill--unique"
+                           style="height: {{ bar.unique_height_pct }}%;"
+                           title="{{ bar.date }} — Unique leads called: {{ bar.unique_leads_called }}"></div>
+                    </div>
+                    <div class="crm-vbar-date font-monospace">{{ bar.short_date }}</div>
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        {% else %}
+          {% include "webcrm/partials/empty_state.html" with icon="bar-chart-3" title="No daily call bars for selected period" description="Once callers submit call outcomes in the selected date window, daily vertical bars will render here." %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Caller Multi-Metric Comparison Horizontal Bar Chart -->
+  <div class="col-lg-5" data-chart-panel="team">
+    <div class="card crm-chart-card" style="height: 100%;">
+      <div class="card-header">
+        <div>
+          <div class="card-header-title">Caller output &amp; conversion bar chart</div>
+          <div class="card-header-sub">Calls logged vs. active queue load &amp; conversions</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="crm-bar-key"><span class="crm-bar-key-dot crm-bar-key-dot--calls"></span>Calls</span>
+          <span class="crm-bar-key"><span class="crm-bar-key-dot crm-bar-key-dot--unique"></span>Leads</span>
+          <span class="crm-bar-key"><span class="crm-bar-key-dot crm-bar-key-dot--conv"></span>Converted</span>
+        </div>
+      </div>
+      <div class="card-body">
+        {% if analytics.team_bar_chart.rows %}
+          <div class="crm-hbar-list">
+            {% for row in analytics.team_bar_chart.rows %}
+              <div class="crm-hbar-item">
+                <div class="crm-hbar-header">
+                  <a href="{% url 'webcrm:employee-detail' row.id %}" class="crm-hbar-name">
+                    {{ row.username }}
+                    <span class="text-muted fw-normal">({{ row.full_name }})</span>
+                  </a>
+                  <span class="crm-hbar-stats tabular-nums">
+                    <strong class="text-primary">{{ row.calls_count }}</strong> calls &middot;
+                    <span>{{ row.assigned_leads }}</span> leads &middot;
+                    <strong class="text-success">{{ row.converted_leads }}</strong> conv
+                  </span>
+                </div>
+                <div class="crm-hbar-tracks">
+                  <div class="crm-hbar-track" title="Calls in period: {{ row.calls_count }} ({{ row.talk_time_human }})">
+                    <div class="crm-hbar-fill crm-hbar-fill--calls" style="width: {{ row.calls_width_pct }}%;"></div>
+                  </div>
+                  <div class="crm-hbar-track" title="Active queue load: {{ row.assigned_leads }}">
+                    <div class="crm-hbar-fill crm-hbar-fill--leads" style="width: {{ row.leads_width_pct }}%;"></div>
+                  </div>
+                  <div class="crm-hbar-track" title="Converted leads: {{ row.converted_leads }}">
+                    <div class="crm-hbar-fill crm-hbar-fill--conv" style="width: {{ row.conv_width_pct }}%;"></div>
+                  </div>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          {% include "webcrm/partials/empty_state.html" with icon="user-check" title="No employee comparison bars available" description="Add calling employees to compare call output and lead conversions." %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Floating Interactive Chart Tooltip -->
+<div id="crm-chart-tooltip" class="crm-chart-tooltip" role="status" aria-hidden="true"></div>
+
 <!-- Section 3: Visual Moment — Lead Pipeline Distribution & Call Outcome Share -->
 <div class="row mb-4">
   <!-- Lead Pipeline Distribution (2/3 width main analytical block) -->

@@ -49,4 +49,13 @@ urlpatterns = [
     # Reports & Exports
     path("reports/", views.reports_hub_view, name="reports-hub"),
     path("reports/export/", views.reports_export_view, name="reports-export"),
+
+    # Monthly Peer Appreciation Audit
+    path("peer-appreciation/", views.peer_appreciation_list_view, name="peer-appreciation-list"),
+
+    # Mobile Caller App Releases & In-App Updates
+    path("app-releases/", views.app_release_list_view, name="app-release-list"),
+    path("app-releases/upload/", views.app_release_upload_view, name="app-release-upload"),
+    path("app-releases/<int:pk>/publish/", views.app_release_publish_toggle_view, name="app-release-publish-toggle"),
+    path("app-releases/<int:pk>/mandatory/", views.app_release_mandatory_toggle_view, name="app-release-mandatory-toggle"),
 ]

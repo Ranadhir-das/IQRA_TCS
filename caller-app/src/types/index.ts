@@ -456,3 +456,72 @@ export interface EmployeeWorkspaceSummaryResponse {
   };
   recent_leads: EmployeeLead[];
 }
+
+// ─── Phase 6: Admissions & Caller Incentives ────────────────────────────────
+
+export type AdmissionSourceType = 'LEAD' | 'EXTERNAL';
+
+export type AdmissionStatus = 'CONFIRMED' | 'CANCELLED';
+
+export type AdmissionPayoutStatus = 'PENDING' | 'PAID' | 'CANCELLED';
+
+/**
+ * Caller-facing admission representation returned by `GET /api/v1/admissions/`
+ * (`EmployeeAdmissionSerializer`). Never includes admin-only internal notes.
+ */
+export interface EmployeeAdmission {
+  id: number;
+  source_type: AdmissionSourceType;
+  source_type_display: string;
+  lead_id: number | null;
+  student_name: string;
+  student_phone: string;
+  student_email: string;
+  course_name: string;
+  institute_name: string;
+  admission_date: string;
+  student_fee: string | null;
+  caller_amount: string;
+  status: AdmissionStatus;
+  status_display: string;
+  payout_status: AdmissionPayoutStatus;
+  payout_status_display: string;
+  paid_at: string | null;
+  payout_reference: string;
+  notes: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Server-computed admissions & caller INR payout summary returned by
+ * `GET /api/v1/admissions/summary/`.
+ */
+export interface EmployeeAdmissionsSummary {
+  timezone: string;
+  server_date: string;
+  currency: string;
+  total_admissions: number;
+  cancelled_admissions: number;
+  lead_admissions: number;
+  external_admissions: number;
+  paid_count: number;
+  pending_count: number;
+  this_month_admissions: number;
+  today_admissions: number;
+  total_caller_amount: string;
+  paid_caller_amount: string;
+  pending_caller_amount: string;
+  this_month_caller_amount: string;
+  today_caller_amount: string;
+}
+
+export interface AdmissionListQueryParams {
+  status?: AdmissionStatus;
+  payout_status?: AdmissionPayoutStatus;
+  source_type?: AdmissionSourceType;
+  search?: string;
+  page?: number;
+  page_size?: number;
+}

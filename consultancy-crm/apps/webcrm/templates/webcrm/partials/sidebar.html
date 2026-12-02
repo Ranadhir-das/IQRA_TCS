@@ -66,6 +66,29 @@
       </ul>
     </div>
 
+    <!-- 2b. Admissions & Incentives -->
+    <div class="crm-nav-group">
+      <div class="crm-nav-group-label">Admissions</div>
+      <ul class="crm-nav">
+        <li class="crm-nav-item">
+          <a href="{% url 'webcrm:admission-list' %}"
+             class="crm-nav-link {% if current_url == 'admission-list' or current_url == 'admission-detail' or current_url == 'admission-edit' %}active{% endif %}"
+             title="All Admissions">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="graduation-cap" %}</span>
+            <span class="crm-nav-label">All Admissions</span>
+          </a>
+        </li>
+        <li class="crm-nav-item">
+          <a href="{% url 'webcrm:admission-create' %}"
+             class="crm-nav-link {% if current_url == 'admission-create' %}active{% endif %}"
+             title="Record Admission">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="award" %}</span>
+            <span class="crm-nav-label">Record Admission</span>
+          </a>
+        </li>
+      </ul>
+    </div>
+
     <!-- 3. Calling -->
     <div class="crm-nav-group">
       <div class="crm-nav-group-label">Calling</div>

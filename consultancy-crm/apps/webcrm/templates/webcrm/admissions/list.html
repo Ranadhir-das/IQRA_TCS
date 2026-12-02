@@ -1,0 +1,332 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Admissions &amp; Caller Payouts — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Admissions &amp; Caller Payouts{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <h1 class="crm-page-title">Admissions &amp; Caller Incentives</h1>
+    <div class="crm-page-subtitle">
+      Record verified student admissions, assign credited callers, and track incentive payout settlements (INR &middot; IST).
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:admission-export' %}?{% if filters.caller_id %}caller_id={{ filters.caller_id }}&{% endif %}{% if filters.status %}status={{ filters.status }}&{% endif %}{% if filters.payout_status %}payout_status={{ filters.payout_status }}&{% endif %}{% if filters.source_type %}source_type={{ filters.source_type }}&{% endif %}{% if filters.date_from %}date_from={{ filters.date_from }}&{% endif %}{% if filters.date_to %}date_to={{ filters.date_to }}&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=csv"
+       class="btn btn-outline-secondary">
+      {% include "webcrm/partials/icon.html" with name="download" size="16" %}
+      <span>Export CSV</span>
+    </a>
+    <a href="{% url 'webcrm:admission-export' %}?{% if filters.caller_id %}caller_id={{ filters.caller_id }}&{% endif %}{% if filters.status %}status={{ filters.status }}&{% endif %}{% if filters.payout_status %}payout_status={{ filters.payout_status }}&{% endif %}{% if filters.source_type %}source_type={{ filters.source_type }}&{% endif %}{% if filters.date_from %}date_from={{ filters.date_from }}&{% endif %}{% if filters.date_to %}date_to={{ filters.date_to }}&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=xlsx"
+       class="btn btn-outline-secondary">
+      {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="16" %}
+      <span>Export XLSX</span>
+    </a>
+    <a href="{% url 'webcrm:admission-create' %}" class="btn btn-primary">
+      {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
+      <span>Record admission</span>
+    </a>
+  </div>
+</div>
+
+{% if filter_error %}
+  <div class="alert alert-danger mb-4">
+    {% include "webcrm/partials/icon.html" with name="alert-triangle" %}
+    <div>{{ filter_error }}</div>
+  </div>
+{% endif %}
+
+<!-- Summary KPI Deck -->
+<div class="row mb-4">
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Confirmed admissions</div>
+        <div class="metric-value">{{ summary.total_admissions }}</div>
+      </div>
+      <div class="metric-sub">
+        <span>This month: <strong class="text-secondary">{{ summary.this_month_admissions }}</strong></span>
+        <span>&middot;</span>
+        <span>Today: {{ summary.today_admissions }}</span>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Total caller amount</div>
+        <div class="metric-value text-primary font-monospace">&#8377;{{ summary.total_caller_amount }}</div>
+      </div>
+      <div class="metric-sub">
+        <span>This month: <strong class="text-secondary">&#8377;{{ summary.this_month_caller_amount }}</strong></span>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Paid to callers</div>
+        <div class="metric-value text-success font-monospace">&#8377;{{ summary.paid_caller_amount }}</div>
+      </div>
+      <div class="metric-sub">
+        <span>{{ summary.paid_count }} admission{{ summary.paid_count|pluralize }} settled</span>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Pending payout</div>
+        <div class="metric-value {% if summary.pending_count > 0 %}text-warning{% else %}text-secondary{% endif %} font-monospace">&#8377;{{ summary.pending_caller_amount }}</div>
+      </div>
+      <div class="metric-sub">
+        <span>{{ summary.pending_count }} awaiting settlement</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="{% url 'webcrm:admission-list' %}" class="row align-items-end">
+      <div class="col-md-3 mb-2">
+        <label for="adm-search" class="form-label">Search</label>
+        <input id="adm-search"
+               type="text"
+               name="search"
+               value="{{ filters.search }}"
+               class="form-control"
+               placeholder="Student, phone, course, caller, UTR...">
+      </div>
+      <div class="col-md-2 mb-2">
+        <label for="adm-caller" class="form-label">Credited caller</label>
+        <select id="adm-caller" name="caller_id" class="form-select">
+          <option value="" {% if not filters.caller_id %}selected{% endif %}>All callers</option>
+          {% for emp in employees %}
+            <option value="{{ emp.id }}" {% if filters.caller_id == emp.id %}selected{% endif %}>
+              {{ emp.get_full_name|default:emp.username }} (@{{ emp.username }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 mb-2">
+        <label for="adm-payout" class="form-label">Payout status</label>
+        <select id="adm-payout" name="payout_status" class="form-select">
+          <option value="" {% if not filters.payout_status %}selected{% endif %}>All payouts</option>
+          {% for value, label in payout_status_choices %}
+            <option value="{{ value }}" {% if filters.payout_status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 mb-2">
+        <label for="adm-source" class="form-label">Source</label>
+        <select id="adm-source" name="source_type" class="form-select">
+          <option value="" {% if not filters.source_type %}selected{% endif %}>All sources</option>
+          {% for value, label in source_type_choices %}
+            <option value="{{ value }}" {% if filters.source_type == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3 mb-2">
+        <label for="adm-status" class="form-label">Admission status</label>
+        <select id="adm-status" name="status" class="form-select">
+          <option value="" {% if not filters.status %}selected{% endif %}>All statuses</option>
+          {% for value, label in status_choices %}
+            <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 mb-2">
+        <label for="adm-date-from" class="form-label">Date from</label>
+        <input id="adm-date-from" type="date" name="date_from" value="{{ filters.date_from }}" class="form-control">
+      </div>
+      <div class="col-md-2 mb-2">
+        <label for="adm-date-to" class="form-label">Date to</label>
+        <input id="adm-date-to" type="date" name="date_to" value="{{ filters.date_to }}" class="form-control">
+      </div>
+      <div class="col-md-4 mb-2">
+        <div class="d-flex gap-2">
+          <button type="submit" class="btn btn-primary">
+            {% include "webcrm/partials/icon.html" with name="filter" size="14" %}
+            <span>Apply filters</span>
+          </button>
+          <a href="{% url 'webcrm:admission-list' %}" class="btn btn-outline-secondary">Reset</a>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Per-Caller Incentive Breakdown -->
+{% if caller_breakdown %}
+  <div class="card mb-4">
+    <div class="card-header">
+      <div class="card-header-title">Caller incentive summary</div>
+      <span class="card-header-sub">Confirmed admissions grouped by credited caller</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Caller</th>
+            <th class="text-end">Confirmed</th>
+            <th class="text-end">Total Amount</th>
+            <th class="text-end">Paid</th>
+            <th class="text-end">Pending</th>
+            <th class="text-end">Inspect</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in caller_breakdown %}
+            <tr>
+              <td>
+                <a href="{% url 'webcrm:employee-detail' row.caller_id %}" class="fw-medium">{{ row.caller_name }}</a>
+                <span class="text-muted small font-monospace">@{{ row.caller_username }}</span>
+              </td>
+              <td class="text-end font-monospace">{{ row.confirmed_count }}</td>
+              <td class="text-end font-monospace fw-semibold">&#8377;{{ row.total_amount }}</td>
+              <td class="text-end font-monospace text-success">&#8377;{{ row.paid_amount }} <span class="text-muted small">({{ row.paid_count }})</span></td>
+              <td class="text-end font-monospace {% if row.pending_count > 0 %}text-warning fw-semibold{% else %}text-muted{% endif %}">
+                &#8377;{{ row.pending_amount }} <span class="text-muted small">({{ row.pending_count }})</span>
+              </td>
+              <td class="text-end">
+                <a href="{% url 'webcrm:admission-list' %}?caller_id={{ row.caller_id }}" class="btn btn-sm btn-outline-secondary">
+                  Filter
+                </a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+
+<!-- Admissions Ledger Table -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">Admissions ledger</div>
+    <span class="card-header-sub">{{ page_obj.paginator.count }} record{{ page_obj.paginator.count|pluralize }}</span>
+  </div>
+  {% if page_obj.object_list %}
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>ID &amp; Date</th>
+            <th>Student</th>
+            <th>Course &amp; Institute</th>
+            <th>Credited Caller</th>
+            <th class="text-end">Caller Amount</th>
+            <th>Status &amp; Payout</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for adm in page_obj.object_list %}
+            <tr>
+              <td>
+                <a href="{% url 'webcrm:admission-detail' adm.id %}" class="fw-medium font-monospace">#{{ adm.id }}</a>
+                <div class="small text-muted font-monospace">{{ adm.admission_date|date:"Y-m-d" }}</div>
+              </td>
+              <td>
+                <div class="fw-medium">
+                  <a href="{% url 'webcrm:admission-detail' adm.id %}">{{ adm.student_name }}</a>
+                </div>
+                <div class="small text-muted font-monospace">{{ adm.student_phone }}</div>
+                <div class="mt-1">
+                  {% if adm.source_type == 'LEAD' and adm.lead_id %}
+                    <a href="{% url 'webcrm:lead-detail' adm.lead_id %}" class="badge bg-info">CRM Lead #{{ adm.lead_id }}</a>
+                  {% else %}
+                    <span class="badge bg-secondary">Direct / External</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td>
+                <div class="fw-medium">{{ adm.course_name }}</div>
+                {% if adm.institute_name %}
+                  <div class="small text-muted">{{ adm.institute_name }}</div>
+                {% endif %}
+                {% if adm.student_fee is not None %}
+                  <div class="small text-muted font-monospace">Student fee: &#8377;{{ adm.student_fee|floatformat:2 }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <a href="{% url 'webcrm:employee-detail' adm.caller_id %}" class="fw-medium">{{ adm.caller_name_snapshot }}</a>
+                <div class="small text-muted font-monospace">@{{ adm.caller_username_snapshot }}</div>
+              </td>
+              <td class="text-end">
+                <div class="fw-semibold font-monospace {% if adm.status == 'CANCELLED' %}text-muted text-decoration-line-through{% else %}text-primary{% endif %}">
+                  &#8377;{{ adm.caller_amount|floatformat:2 }}
+                </div>
+              </td>
+              <td>
+                <div class="d-flex flex-column gap-1 align-items-start">
+                  {% if adm.status == 'CONFIRMED' %}
+                    <span class="badge bg-success"><span class="badge-dot"></span>Confirmed</span>
+                  {% else %}
+                    <span class="badge bg-danger"><span class="badge-dot"></span>Cancelled</span>
+                  {% endif %}
+
+                  {% if adm.payout_status == 'PAID' %}
+                    <span class="badge bg-primary">Paid</span>
+                  {% elif adm.payout_status == 'PENDING' %}
+                    <span class="badge bg-warning">Pending Payout</span>
+                  {% else %}
+                    <span class="badge bg-secondary">Voided</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="text-end">
+                <div class="d-inline-flex gap-2 align-items-center">
+                  {% if adm.status == 'CONFIRMED' and adm.payout_status == 'PENDING' %}
+                    <form method="post" action="{% url 'webcrm:admission-mark-paid' adm.id %}" class="d-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                      <button type="submit"
+                              class="btn btn-sm btn-success"
+                              data-confirm="Mark ₹{{ adm.caller_amount|floatformat:2 }} payout as PAID to {{ adm.caller_name_snapshot }}?">
+                        Mark paid
+                      </button>
+                    </form>
+                  {% endif %}
+                  <a href="{% url 'webcrm:admission-detail' adm.id %}" class="btn btn-sm btn-outline-secondary">
+                    Details
+                  </a>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if page_obj.paginator.num_pages > 1 %}
+      <div class="card-footer d-flex align-items-center justify-content-between">
+        <div class="small text-muted">
+          Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+        </div>
+        <div class="d-flex gap-2">
+          {% if page_obj.has_previous %}
+            <a class="btn btn-sm btn-outline-secondary"
+               href="?page={{ page_obj.previous_page_number }}{% if filters.caller_id %}&caller_id={{ filters.caller_id }}{% endif %}{% if filters.status %}&status={{ filters.status }}{% endif %}{% if filters.payout_status %}&payout_status={{ filters.payout_status }}{% endif %}{% if filters.source_type %}&source_type={{ filters.source_type }}{% endif %}{% if filters.date_from %}&date_from={{ filters.date_from }}{% endif %}{% if filters.date_to %}&date_to={{ filters.date_to }}{% endif %}{% if filters.search %}&search={{ filters.search|urlencode }}{% endif %}">
+              Previous
+            </a>
+          {% endif %}
+          {% if page_obj.has_next %}
+            <a class="btn btn-sm btn-outline-secondary"
+               href="?page={{ page_obj.next_page_number }}{% if filters.caller_id %}&caller_id={{ filters.caller_id }}{% endif %}{% if filters.status %}&status={{ filters.status }}{% endif %}{% if filters.payout_status %}&payout_status={{ filters.payout_status }}{% endif %}{% if filters.source_type %}&source_type={{ filters.source_type }}{% endif %}{% if filters.date_from %}&date_from={{ filters.date_from }}{% endif %}{% if filters.date_to %}&date_to={{ filters.date_to }}{% endif %}{% if filters.search %}&search={{ filters.search|urlencode }}{% endif %}">
+              Next
+            </a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  {% else %}
+    <div class="card-body">
+      {% include "webcrm/partials/empty_state.html" with title="No admissions recorded yet" subtitle="Click 'Record admission' to register a confirmed student admission and award the selected caller's incentive amount." %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

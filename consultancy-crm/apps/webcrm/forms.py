@@ -195,3 +195,178 @@ class AppReleaseUploadForm(forms.Form):
             }
         ),
     )
+
+
+class AdmissionForm(forms.Form):
+    """Form for recording and editing student admissions with caller incentive payouts."""
+
+    source_type = forms.ChoiceField(
+        choices=[],
+        initial="LEAD",
+        widget=forms.RadioSelect(attrs={"class": "form-check-input"}),
+    )
+    lead = forms.ModelChoiceField(
+        queryset=Lead.objects.none(),
+        required=False,
+        empty_label="— Select an existing CRM lead —",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    caller = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        required=True,
+        empty_label="— Select credited caller (employee) —",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    caller_amount = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=0,
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "step": "0.01",
+                "min": "0",
+                "placeholder": "e.g. 2500.00",
+            }
+        ),
+    )
+    student_name = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "Student full name"}
+        ),
+    )
+    student_phone = forms.CharField(
+        max_length=32,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "+91 98765 43210"}
+        ),
+    )
+    student_email = forms.EmailField(
+        max_length=254,
+        required=False,
+        widget=forms.EmailInput(
+            attrs={"class": "form-control", "placeholder": "student@example.com"}
+        ),
+    )
+    course_name = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "e.g. MBBS, B.Tech CSE, MBA"}
+        ),
+    )
+    institute_name = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "College or University name (optional)"}
+        ),
+    )
+    admission_date = forms.DateField(
+        required=True,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}),
+    )
+    student_fee = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=0,
+        required=False,
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "step": "0.01",
+                "min": "0",
+                "placeholder": "Optional student tuition / admission fee (₹)",
+            }
+        ),
+    )
+    mark_as_paid = forms.BooleanField(
+        required=False,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+    payout_reference = forms.CharField(
+        max_length=120,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "Optional UPI / UTR / Voucher reference when marked paid",
+            }
+        ),
+    )
+    notes = forms.CharField(
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Visible to the credited caller (e.g. course batch, congratulations, payout remark)",
+            }
+        ),
+    )
+    admin_notes = forms.CharField(
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Admin-only internal notes (never visible to callers)",
+            }
+        ),
+    )
+
+    def __init__(
+        self,
+        *args,
+        is_edit: bool = False,
+        payout_locked: bool = False,
+        eligible_leads=None,
+        **kwargs,
+    ):
+        from apps.admissions.models import Admission
+
+        super().__init__(*args, **kwargs)
+        self.fields["source_type"].choices = Admission.SourceType.choices
+        self.fields["caller"].queryset = User.objects.filter(
+            role=User.Role.EMPLOYEE,
+            is_active=True,
+            is_superuser=False,
+        ).order_by("first_name", "last_name", "username")
+        self.fields["caller"].label_from_instance = (
+            lambda u: f"{(u.get_full_name() or '').strip() or u.username} (@{u.username})"
+        )
+
+        if is_edit:
+            self.fields.pop("source_type", None)
+            self.fields.pop("lead", None)
+            self.fields.pop("mark_as_paid", None)
+            self.fields.pop("payout_reference", None)
+            self.fields["student_name"].required = True
+            self.fields["student_phone"].required = True
+            self.fields["course_name"].required = True
+            if payout_locked:
+                self.fields["caller"].disabled = True
+                self.fields["caller_amount"].disabled = True
+        else:
+            if eligible_leads is not None:
+                self.fields["lead"].queryset = eligible_leads
+            else:
+                admitted_lead_ids = Admission.objects.filter(
+                    lead__isnull=False,
+                    status=Admission.Status.CONFIRMED,
+                ).values_list("lead_id", flat=True)
+                self.fields["lead"].queryset = (
+                    Lead.objects.filter(is_archived=False)
+                    .exclude(pk__in=admitted_lead_ids)
+                    .select_related("assigned_to")
+                    .order_by("-updated_at", "-id")
+                )
+            self.fields["lead"].label_from_instance = (
+                lambda lead: f"#{lead.id} — {lead.name} ({lead.phone})"
+                + (f" · {lead.course_interest}" if lead.course_interest else "")
+            )

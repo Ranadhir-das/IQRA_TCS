@@ -75,6 +75,9 @@ urlpatterns = [
     # Mobile Caller App In-App Updates
     path("api/v1/app-update/", include("apps.releases.api.urls")),
 
+    # Admissions & Caller Incentives
+    path("api/v1/admissions/", include("apps.admissions.api.urls")),
+
     # Public New-User App Download Page & Direct APK Link
     path("download/", public_app_download_page, name="public-app-download"),
     path("download/apk/", public_app_download_apk, name="public-app-download-apk"),

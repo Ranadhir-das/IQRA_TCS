@@ -28,6 +28,17 @@
   </div>
 
   <div class="crm-page-actions">
+    {% if active_admission %}
+      <a href="{% url 'webcrm:admission-detail' active_admission.id %}" class="btn btn-success">
+        {% include "webcrm/partials/icon.html" with name="graduation-cap" size="16" %}
+        <span>Admission #{{ active_admission.id }} (&rupee;{{ active_admission.caller_amount|floatformat:2 }})</span>
+      </a>
+    {% elif not lead.is_archived %}
+      <a href="{% url 'webcrm:admission-create' %}?lead_id={{ lead.id }}" class="btn btn-success">
+        {% include "webcrm/partials/icon.html" with name="graduation-cap" size="16" %}
+        <span>Record admission</span>
+      </a>
+    {% endif %}
     <a href="{% url 'webcrm:lead-edit' lead.id %}" class="btn btn-primary">
       {% include "webcrm/partials/icon.html" with name="edit-3" size="16" %}
       <span>Edit lead</span>

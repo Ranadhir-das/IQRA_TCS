@@ -136,6 +136,16 @@
   {% elif name == 'smartphone' %}
     <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
     <line x1="12" y1="18" x2="12.01" y2="18"/>
+  {% elif name == 'graduation-cap' %}
+    <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
+    <path d="M6 12v5c3 3 9 3 12 0v-5"/>
+  {% elif name == 'award' %}
+    <circle cx="12" cy="8" r="6"/>
+    <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>
+  {% elif name == 'wallet' %}
+    <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/>
+    <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/>
+    <path d="M18 12a2 2 0 0 0 0 4h4v-4z"/>
   {% else %}
     <circle cx="12" cy="12" r="4"/>
   {% endif %}

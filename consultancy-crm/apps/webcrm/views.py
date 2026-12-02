@@ -79,7 +79,13 @@ from apps.reports.services import (
     resolve_kolkata_period,
 )
 
-from .forms import AdminWebLoginForm, AppReleaseUploadForm, LeadForm, LeadImportUploadForm
+from .forms import (
+    AdminWebLoginForm,
+    AdmissionForm,
+    AppReleaseUploadForm,
+    LeadForm,
+    LeadImportUploadForm,
+)
 from .permissions import (
     crm_admin_required,
     is_authorized_crm_admin,
@@ -824,6 +830,8 @@ def lead_create_view(request):
 @crm_admin_required
 def lead_detail_view(request, pk: int):
     """GET /crm/leads/<pk>/ — Lead detail, assignment controls, call & follow-up history."""
+    from apps.admissions.models import Admission
+
     lead = get_object_or_404(
         Lead.objects.select_related("assigned_to", "created_by"),
         pk=pk,
@@ -842,6 +850,11 @@ def lead_detail_view(request, pk: int):
         .select_related("owner")
         .order_by("scheduled_at", "id")[:50]
     )
+    active_admission = (
+        Admission.objects.filter(lead=lead, status=Admission.Status.CONFIRMED)
+        .select_related("caller")
+        .first()
+    )
     return render(
         request,
         "webcrm/leads/detail.html",
@@ -852,6 +865,7 @@ def lead_detail_view(request, pk: int):
             "assignment_history": assignment_history,
             "calls": calls,
             "follow_ups": follow_ups,
+            "active_admission": active_admission,
         },
     )
 
@@ -1416,6 +1430,15 @@ def _build_employee_detail_context(
         ),
         "all_time_review_count": all_cnt,
     }
+    from apps.admissions.models import Admission
+    from apps.admissions.services import build_admissions_summary
+
+    admission_summary = build_admissions_summary(caller=employee)
+    recent_admissions = list(
+        Admission.objects.filter(caller=employee)
+        .select_related("lead")
+        .order_by("-admission_date", "-created_at", "-id")[:10]
+    )
     context = {
         "active_nav": "employees",
         "employee": employee,
@@ -1425,6 +1448,8 @@ def _build_employee_detail_context(
         "recent_calls": recent_calls,
         "pending_followups": pending_followups,
         "peer_appreciation": peer_appreciation,
+        "admission_summary": admission_summary,
+        "recent_admissions": recent_admissions,
     }
     if password_error is not None:
         context["password_error"] = password_error
@@ -2248,3 +2273,475 @@ def app_release_mandatory_toggle_view(request, pk: int):
         f"Build {release.version_code} (v{release.version_name}) marked as {state_label}.",
     )
     return redirect("webcrm:app-release-list")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Admissions & Caller Incentives (/crm/admissions/)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _build_filtered_admissions_queryset(request):
+    """Parse and apply admission filter params for both list and export views."""
+    from apps.admissions.api.serializers import AdmissionFilterSerializer
+    from apps.admissions.api.views import _apply_admission_filters
+    from apps.admissions.models import Admission
+
+    filter_keys = (
+        "caller_id",
+        "status",
+        "payout_status",
+        "source_type",
+        "date_from",
+        "date_to",
+        "search",
+    )
+    raw = {}
+    for key in filter_keys:
+        val = (request.GET.get(key) or "").strip()
+        if val:
+            if key == "caller_id" and val.isdigit():
+                raw[key] = int(val)
+            else:
+                raw[key] = val
+
+    filter_error = None
+    validated = {}
+    if raw:
+        serializer = AdmissionFilterSerializer(data=raw)
+        if serializer.is_valid():
+            validated = serializer.validated_data
+        else:
+            filter_error = _format_drf_error(DRFValidationError(serializer.errors))
+
+    qs = Admission.objects.select_related("caller", "lead", "created_by", "paid_by")
+    if validated:
+        qs = _apply_admission_filters(qs, validated)
+    qs = qs.order_by("-admission_date", "-created_at", "-id")
+    return qs, raw, validated, filter_error
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def admission_list_view(request):
+    """GET /crm/admissions/ — Admissions ledger, caller incentive summary, and payout actions."""
+    from apps.admissions.models import Admission
+    from apps.admissions.services import (
+        build_admissions_summary,
+        build_caller_payout_breakdown,
+    )
+
+    qs, raw_filters, validated_filters, filter_error = _build_filtered_admissions_queryset(request)
+    summary = build_admissions_summary(queryset=qs)
+    caller_breakdown = build_caller_payout_breakdown(qs)
+    page_obj = _paginate(request, qs, per_page=20)
+
+    return render(
+        request,
+        "webcrm/admissions/list.html",
+        {
+            "active_nav": "admissions",
+            "page_obj": page_obj,
+            "summary": summary,
+            "caller_breakdown": caller_breakdown,
+            "employees": _all_employees(),
+            "status_choices": Admission.Status.choices,
+            "payout_status_choices": Admission.PayoutStatus.choices,
+            "source_type_choices": Admission.SourceType.choices,
+            "filter_error": filter_error,
+            "filters": {
+                "caller_id": validated_filters.get("caller_id"),
+                "status": validated_filters.get("status", ""),
+                "payout_status": validated_filters.get("payout_status", ""),
+                "source_type": validated_filters.get("source_type", ""),
+                "date_from": raw_filters.get("date_from", ""),
+                "date_to": raw_filters.get("date_to", ""),
+                "search": raw_filters.get("search", ""),
+            },
+        },
+        status=400 if filter_error else 200,
+    )
+
+
+def _eligible_leads_for_admission():
+    from apps.admissions.models import Admission
+
+    admitted_ids = Admission.objects.filter(
+        lead__isnull=False,
+        status=Admission.Status.CONFIRMED,
+    ).values_list("lead_id", flat=True)
+    return (
+        Lead.objects.filter(is_archived=False)
+        .exclude(pk__in=admitted_ids)
+        .select_related("assigned_to")
+        .order_by("-updated_at", "-id")
+    )
+
+
+def _lead_prefill_payload(leads_qs) -> dict:
+    payload = {}
+    for lead in leads_qs[:500]:
+        assigned_id = None
+        if (
+            lead.assigned_to_id
+            and lead.assigned_to is not None
+            and lead.assigned_to.is_active
+            and not lead.assigned_to.is_superuser
+            and lead.assigned_to.role == User.Role.EMPLOYEE
+        ):
+            assigned_id = lead.assigned_to_id
+        payload[str(lead.pk)] = {
+            "name": lead.name,
+            "phone": lead.phone,
+            "email": lead.email,
+            "course": lead.course_interest,
+            "assigned_to_id": assigned_id,
+        }
+    return payload
+
+
+@crm_admin_required
+def admission_create_view(request):
+    """GET/POST /crm/admissions/create/ — Record an admission and award caller incentive amount."""
+    from apps.admissions.models import Admission
+    from apps.admissions.services import (
+        AdmissionConflictError,
+        create_admission,
+        today_kolkata,
+    )
+
+    eligible_leads = _eligible_leads_for_admission()
+    selected_lead = None
+
+    if request.method == "POST":
+        form = AdmissionForm(request.POST, eligible_leads=eligible_leads)
+        if form.is_valid():
+            cd = form.cleaned_data
+            try:
+                admission = create_admission(
+                    actor=request.user,
+                    source_type=cd["source_type"],
+                    lead=cd.get("lead"),
+                    caller=cd["caller"],
+                    caller_amount=cd["caller_amount"],
+                    student_name=cd.get("student_name", ""),
+                    student_phone=cd.get("student_phone", ""),
+                    student_email=cd.get("student_email", ""),
+                    course_name=cd.get("course_name", ""),
+                    institute_name=cd.get("institute_name", ""),
+                    admission_date=cd["admission_date"],
+                    student_fee=cd.get("student_fee"),
+                    notes=cd.get("notes", ""),
+                    admin_notes=cd.get("admin_notes", ""),
+                    mark_as_paid=bool(cd.get("mark_as_paid")),
+                    payout_reference=cd.get("payout_reference", ""),
+                )
+                messages.success(
+                    request,
+                    f"Admission #{admission.pk} recorded for {admission.student_name}. "
+                    f"Credited {admission.caller_name_snapshot} (@{admission.caller_username_snapshot}) "
+                    f"with ₹{admission.caller_amount:.2f}.",
+                )
+                return redirect("webcrm:admission-detail", pk=admission.pk)
+            except (DRFValidationError, AdmissionConflictError) as exc:
+                detail = getattr(exc, "detail", str(exc))
+                if isinstance(detail, dict):
+                    for field, err in detail.items():
+                        msg = (
+                            " ".join(str(x) for x in err)
+                            if isinstance(err, list)
+                            else str(err)
+                        )
+                        if field in form.fields:
+                            form.add_error(field, msg)
+                        else:
+                            form.add_error(None, msg)
+                else:
+                    form.add_error(None, _format_drf_error(exc))
+    else:
+        initial = {
+            "source_type": Admission.SourceType.LEAD,
+            "admission_date": today_kolkata(),
+        }
+        lead_id_raw = (request.GET.get("lead_id") or "").strip()
+        caller_id_raw = (request.GET.get("caller_id") or "").strip()
+        source_raw = (request.GET.get("source_type") or "").strip().upper()
+        if source_raw in (Admission.SourceType.LEAD, Admission.SourceType.EXTERNAL):
+            initial["source_type"] = source_raw
+
+        if lead_id_raw.isdigit():
+            selected_lead = eligible_leads.filter(pk=int(lead_id_raw)).first()
+            if selected_lead is not None:
+                initial["source_type"] = Admission.SourceType.LEAD
+                initial["lead"] = selected_lead.pk
+                initial["student_name"] = selected_lead.name
+                initial["student_phone"] = selected_lead.phone
+                initial["student_email"] = selected_lead.email
+                initial["course_name"] = selected_lead.course_interest
+                if (
+                    selected_lead.assigned_to_id
+                    and selected_lead.assigned_to is not None
+                    and selected_lead.assigned_to.is_active
+                    and not selected_lead.assigned_to.is_superuser
+                    and selected_lead.assigned_to.role == User.Role.EMPLOYEE
+                ):
+                    initial["caller"] = selected_lead.assigned_to_id
+        if caller_id_raw.isdigit() and "caller" not in initial:
+            caller_candidate = _active_employees().filter(pk=int(caller_id_raw)).first()
+            if caller_candidate is not None:
+                initial["caller"] = caller_candidate.pk
+
+        form = AdmissionForm(initial=initial, eligible_leads=eligible_leads)
+
+    return render(
+        request,
+        "webcrm/admissions/form.html",
+        {
+            "active_nav": "admissions",
+            "form": form,
+            "is_edit": False,
+            "selected_lead": selected_lead,
+            "lead_prefill_map": _lead_prefill_payload(eligible_leads),
+        },
+        status=400 if request.method == "POST" and form.errors else 200,
+    )
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def admission_detail_view(request, pk: int):
+    """GET /crm/admissions/<pk>/ — Admission dossier, caller payout settlement, and audit log."""
+    from apps.admissions.models import Admission
+
+    admission = get_object_or_404(
+        Admission.objects.select_related(
+            "caller", "lead", "created_by", "paid_by", "cancelled_by"
+        ).prefetch_related("events"),
+        pk=pk,
+    )
+    return render(
+        request,
+        "webcrm/admissions/detail.html",
+        {
+            "active_nav": "admissions",
+            "admission": admission,
+            "events": list(admission.events.all()[:50]),
+        },
+    )
+
+
+@crm_admin_required
+def admission_edit_view(request, pk: int):
+    """GET/POST /crm/admissions/<pk>/edit/ — Edit confirmed admission details."""
+    from apps.admissions.models import Admission
+    from apps.admissions.services import AdmissionConflictError, update_admission
+
+    admission = get_object_or_404(
+        Admission.objects.select_related("caller", "lead"),
+        pk=pk,
+    )
+    if admission.status != Admission.Status.CONFIRMED:
+        messages.error(request, "Cancelled admissions cannot be edited.")
+        return redirect("webcrm:admission-detail", pk=admission.pk)
+
+    payout_locked = admission.payout_status == Admission.PayoutStatus.PAID
+    if request.method == "POST":
+        form = AdmissionForm(
+            request.POST,
+            is_edit=True,
+            payout_locked=payout_locked,
+            initial={
+                "caller": admission.caller_id,
+                "caller_amount": admission.caller_amount,
+            },
+        )
+        if form.is_valid():
+            cd = form.cleaned_data
+            update_kwargs = {
+                "student_name": cd["student_name"],
+                "student_phone": cd["student_phone"],
+                "student_email": cd.get("student_email", ""),
+                "course_name": cd["course_name"],
+                "institute_name": cd.get("institute_name", ""),
+                "admission_date": cd["admission_date"],
+                "student_fee": cd.get("student_fee"),
+                "notes": cd.get("notes", ""),
+                "admin_notes": cd.get("admin_notes", ""),
+            }
+            if not payout_locked:
+                update_kwargs["caller"] = cd["caller"]
+                update_kwargs["caller_amount"] = cd["caller_amount"]
+            try:
+                updated = update_admission(
+                    admission_id=admission.pk,
+                    actor=request.user,
+                    **update_kwargs,
+                )
+                messages.success(
+                    request,
+                    f"Admission #{updated.pk} updated successfully.",
+                )
+                return redirect("webcrm:admission-detail", pk=updated.pk)
+            except (DRFValidationError, AdmissionConflictError) as exc:
+                form.add_error(None, _format_drf_error(exc))
+    else:
+        form = AdmissionForm(
+            is_edit=True,
+            payout_locked=payout_locked,
+            initial={
+                "caller": admission.caller_id,
+                "caller_amount": admission.caller_amount,
+                "student_name": admission.student_name,
+                "student_phone": admission.student_phone,
+                "student_email": admission.student_email,
+                "course_name": admission.course_name,
+                "institute_name": admission.institute_name,
+                "admission_date": admission.admission_date,
+                "student_fee": admission.student_fee,
+                "notes": admission.notes,
+                "admin_notes": admission.admin_notes,
+            },
+        )
+
+    return render(
+        request,
+        "webcrm/admissions/form.html",
+        {
+            "active_nav": "admissions",
+            "form": form,
+            "admission": admission,
+            "is_edit": True,
+            "payout_locked": payout_locked,
+            "lead_prefill_map": {},
+        },
+        status=400 if request.method == "POST" and form.errors else 200,
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def admission_mark_paid_view(request, pk: int):
+    """POST /crm/admissions/<pk>/mark-paid/ — Settle caller payout amount."""
+    from apps.admissions.models import Admission
+    from apps.admissions.services import AdmissionConflictError, mark_admission_payout_paid
+
+    admission = get_object_or_404(Admission, pk=pk)
+    payout_reference = (request.POST.get("payout_reference") or "").strip()
+    try:
+        updated = mark_admission_payout_paid(
+            admission_id=admission.pk,
+            actor=request.user,
+            payout_reference=payout_reference,
+        )
+        messages.success(
+            request,
+            f"Marked ₹{updated.caller_amount:.2f} payout as PAID to {updated.caller_name_snapshot}.",
+        )
+    except (DRFValidationError, AdmissionConflictError) as exc:
+        messages.error(request, _format_drf_error(exc))
+
+    next_url = _safe_next_url(request, default_name="webcrm:admission-list")
+    if request.POST.get("next"):
+        return redirect(next_url)
+    return redirect("webcrm:admission-detail", pk=admission.pk)
+
+
+@crm_admin_required
+@require_POST_only
+def admission_cancel_view(request, pk: int):
+    """POST /crm/admissions/<pk>/cancel/ — Soft-cancel admission and void caller payout."""
+    from apps.admissions.models import Admission
+    from apps.admissions.services import AdmissionConflictError, cancel_admission
+
+    admission = get_object_or_404(Admission, pk=pk)
+    reason = (request.POST.get("reason") or "").strip()
+    try:
+        updated = cancel_admission(
+            admission_id=admission.pk,
+            actor=request.user,
+            reason=reason,
+        )
+        messages.warning(
+            request,
+            f"Admission #{updated.pk} for {updated.student_name} has been cancelled.",
+        )
+    except (DRFValidationError, AdmissionConflictError) as exc:
+        messages.error(request, _format_drf_error(exc))
+
+    return redirect("webcrm:admission-detail", pk=admission.pk)
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def admission_export_view(request):
+    """GET /crm/admissions/export/ — Export filtered admissions & caller payouts as CSV or XLSX."""
+    qs, _, _, filter_error = _build_filtered_admissions_queryset(request)
+    if filter_error:
+        messages.error(request, filter_error)
+        return redirect("webcrm:admission-list")
+
+    export_format = (request.GET.get("export_format") or "csv").strip().lower()
+    if export_format not in ("csv", "xlsx"):
+        export_format = "csv"
+
+    headers = [
+        "Admission ID",
+        "Admission Date",
+        "Source",
+        "Lead ID",
+        "Student Name",
+        "Student Phone",
+        "Student Email",
+        "Course",
+        "Institute / College",
+        "Student Fee (INR)",
+        "Credited Caller",
+        "Caller Username",
+        "Caller Amount (INR)",
+        "Status",
+        "Payout Status",
+        "Paid At (IST)",
+        "Payout Reference",
+        "Notes",
+        "Recorded By",
+        "Recorded At (IST)",
+    ]
+    rows = []
+    for adm in qs[:5000]:
+        rows.append(
+            [
+                adm.pk,
+                adm.admission_date,
+                adm.get_source_type_display(),
+                adm.lead_id or "",
+                adm.student_name,
+                adm.student_phone,
+                adm.student_email,
+                adm.course_name,
+                adm.institute_name,
+                adm.student_fee if adm.student_fee is not None else "",
+                adm.caller_name_snapshot,
+                adm.caller_username_snapshot,
+                adm.caller_amount,
+                adm.get_status_display(),
+                adm.get_payout_status_display(),
+                adm.paid_at,
+                adm.payout_reference,
+                adm.notes,
+                adm.created_by_username_snapshot,
+                adm.created_at,
+            ]
+        )
+
+    safe_base = sanitize_filename("iqra_tcs_admissions_payouts")
+    if export_format == "xlsx":
+        content = render_xlsx_bytes(headers, rows)
+        content_type = XLSX_CONTENT_TYPE
+        filename = f"{safe_base}.xlsx"
+    else:
+        content = render_csv_bytes(headers, rows)
+        content_type = CSV_CONTENT_TYPE
+        filename = f"{safe_base}.csv"
+
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response

@@ -1,0 +1,244 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Admission #{{ admission.id }} — {{ admission.student_name }} — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Admission Detail{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <a href="{% url 'webcrm:admission-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>All admissions</span>
+      </a>
+      <span class="crm-mono-tag">Admission #{{ admission.id }}</span>
+      {% if admission.status == 'CONFIRMED' %}
+        <span class="badge bg-success"><span class="badge-dot"></span>Confirmed</span>
+      {% else %}
+        <span class="badge bg-danger"><span class="badge-dot"></span>Cancelled</span>
+      {% endif %}
+      {% if admission.payout_status == 'PAID' %}
+        <span class="badge bg-primary">Payout Paid</span>
+      {% elif admission.payout_status == 'PENDING' %}
+        <span class="badge bg-warning">Payout Pending</span>
+      {% else %}
+        <span class="badge bg-secondary">Payout Voided</span>
+      {% endif %}
+    </div>
+    <h1 class="crm-page-title mt-2">{{ admission.student_name }}</h1>
+    <div class="crm-page-subtitle">
+      {{ admission.course_name }}{% if admission.institute_name %} &middot; {{ admission.institute_name }}{% endif %} &middot; Admitted <span class="font-monospace">{{ admission.admission_date|date:"Y-m-d" }}</span>
+    </div>
+  </div>
+
+  <div class="crm-page-actions">
+    {% if admission.lead_id %}
+      <a href="{% url 'webcrm:lead-detail' admission.lead_id %}" class="btn btn-outline-secondary">
+        <span>Open Lead #{{ admission.lead_id }}</span>
+      </a>
+    {% endif %}
+    {% if admission.status == 'CONFIRMED' %}
+      <a href="{% url 'webcrm:admission-edit' admission.id %}" class="btn btn-primary">
+        {% include "webcrm/partials/icon.html" with name="edit-3" size="16" %}
+        <span>Edit admission</span>
+      </a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row mb-4">
+  <!-- Student & Enrollment Dossier -->
+  <div class="col-lg-7">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div class="card-header-title">Student &amp; enrollment dossier</div>
+        <span class="card-header-sub">{{ admission.get_source_type_display }}</span>
+      </div>
+      <div class="card-body">
+        <div class="crm-dossier-grid">
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Student full name</span>
+            <span class="crm-dossier-value">{{ admission.student_name }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Admission date</span>
+            <span class="crm-dossier-value font-monospace">{{ admission.admission_date|date:"Y-m-d" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Student phone</span>
+            <span class="crm-dossier-value font-monospace">{{ admission.student_phone }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Student email</span>
+            <span class="crm-dossier-value">{{ admission.student_email|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Course / Program</span>
+            <span class="crm-dossier-value">{{ admission.course_name }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">College / Institute</span>
+            <span class="crm-dossier-value">{{ admission.institute_name|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Student admission fee</span>
+            <span class="crm-dossier-value font-monospace">
+              {% if admission.student_fee is not None %}&#8377;{{ admission.student_fee|floatformat:2 }}{% else %}&mdash;{% endif %}
+            </span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Source record</span>
+            <span class="crm-dossier-value">
+              {% if admission.lead_id %}
+                <a href="{% url 'webcrm:lead-detail' admission.lead_id %}">CRM Lead #{{ admission.lead_id }}</a>
+              {% else %}
+                Direct / External Student
+              {% endif %}
+            </span>
+          </div>
+          <div class="crm-dossier-item full-span">
+            <span class="crm-dossier-label">Caller-visible notes</span>
+            <span class="crm-dossier-value fw-normal text-secondary">{{ admission.notes|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item full-span">
+            <span class="crm-dossier-label">Admin internal notes (restricted to administrators)</span>
+            <span class="crm-dossier-value fw-normal text-secondary">{{ admission.admin_notes|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item full-span" style="border-bottom: none; padding-bottom: 0;">
+            <span class="crm-dossier-label">Recorded by</span>
+            <span class="crm-dossier-value small text-muted font-monospace">
+              {{ admission.created_by_name_snapshot }} (@{{ admission.created_by_username_snapshot }}) on {{ admission.created_at|date:"Y-m-d H:i:s" }} IST
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Caller Reward & Payout Control Card -->
+  <div class="col-lg-5">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div class="card-header-title">Caller incentive &amp; payout</div>
+        <span class="card-header-sub">INR settlement</span>
+      </div>
+      <div class="card-body">
+        <div class="p-3 mb-3" style="background: var(--crm-surface-subtle); border: 1px solid var(--crm-border); border-radius: var(--radius-sm);">
+          <div class="small text-muted">Credited caller</div>
+          <div class="fw-semibold mt-1">
+            <a href="{% url 'webcrm:employee-detail' admission.caller_id %}">{{ admission.caller_name_snapshot }}</a>
+            <span class="text-muted small font-monospace">@{{ admission.caller_username_snapshot }}</span>
+          </div>
+          <div class="small text-muted mt-3">Awarded caller amount</div>
+          <div class="font-monospace fw-bold text-primary" style="font-size: 1.75rem;">
+            &#8377;{{ admission.caller_amount|floatformat:2 }}
+          </div>
+        </div>
+
+        {% if admission.status == 'CONFIRMED' and admission.payout_status == 'PENDING' %}
+          <form method="post" action="{% url 'webcrm:admission-mark-paid' admission.id %}" class="mb-4">
+            {% csrf_token %}
+            <div class="mb-2">
+              <label for="payout_reference" class="form-label">Payout reference (UPI / UTR / Voucher — optional)</label>
+              <input id="payout_reference"
+                     type="text"
+                     name="payout_reference"
+                     maxlength="120"
+                     class="form-control"
+                     placeholder="e.g. UPI-432198765 or Cash Voucher #14">
+            </div>
+            <button type="submit"
+                    class="btn btn-success w-100"
+                    data-confirm="Mark ₹{{ admission.caller_amount|floatformat:2 }} payout as PAID to {{ admission.caller_name_snapshot }}?">
+              {% include "webcrm/partials/icon.html" with name="check-circle-2" size="16" %}
+              <span>Mark &#8377;{{ admission.caller_amount|floatformat:2 }} as paid</span>
+            </button>
+          </form>
+        {% elif admission.payout_status == 'PAID' %}
+          <div class="alert alert-success mb-4">
+            {% include "webcrm/partials/icon.html" with name="check-circle-2" %}
+            <div>
+              <strong>Payout settled</strong> on <span class="font-monospace">{{ admission.paid_at|date:"Y-m-d H:i" }} IST</span>
+              {% if admission.paid_by_username_snapshot %}by <code>@{{ admission.paid_by_username_snapshot }}</code>{% endif %}
+              {% if admission.payout_reference %}
+                <div class="small mt-1">Reference: <code>{{ admission.payout_reference }}</code></div>
+              {% endif %}
+            </div>
+          </div>
+        {% elif admission.status == 'CANCELLED' %}
+          <div class="alert alert-danger mb-4">
+            {% include "webcrm/partials/icon.html" with name="x-circle" %}
+            <div>
+              <strong>Admission cancelled</strong> on <span class="font-monospace">{{ admission.cancelled_at|date:"Y-m-d H:i" }} IST</span>
+              {% if admission.cancelled_by_username_snapshot %}by <code>@{{ admission.cancelled_by_username_snapshot }}</code>{% endif %}
+              {% if admission.cancellation_reason %}
+                <div class="small mt-1">Reason: {{ admission.cancellation_reason }}</div>
+              {% endif %}
+            </div>
+          </div>
+        {% endif %}
+
+        {% if admission.status == 'CONFIRMED' %}
+          <div class="pt-3" style="border-top: 1px solid var(--crm-border);">
+            <div class="small fw-semibold text-danger mb-2">Danger zone — Cancel admission</div>
+            <form method="post" action="{% url 'webcrm:admission-cancel' admission.id %}">
+              {% csrf_token %}
+              <div class="mb-2">
+                <input type="text"
+                       name="reason"
+                       maxlength="1000"
+                       class="form-control"
+                       placeholder="Reason for cancellation (optional)">
+              </div>
+              <button type="submit"
+                      class="btn btn-outline-danger btn-sm"
+                      data-confirm="Cancel admission #{{ admission.id }} for '{{ admission.student_name }}' and void the caller payout? This cannot be undone.">
+                {% include "webcrm/partials/icon.html" with name="x-circle" size="14" %}
+                <span>Cancel admission</span>
+              </button>
+            </form>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Immutable Audit Trail -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">Immutable audit timeline</div>
+    <span class="card-header-sub">{{ events|length }} event{{ events|length|pluralize }}</span>
+  </div>
+  {% if events %}
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Timestamp (IST)</th>
+            <th>Event</th>
+            <th>Actor</th>
+            <th class="text-end">Amount Snapshot</th>
+            <th>Payout Snapshot</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ev in events %}
+            <tr>
+              <td class="font-monospace small">{{ ev.created_at|date:"Y-m-d H:i:s" }}</td>
+              <td><span class="badge bg-secondary">{{ ev.get_event_type_display }}</span></td>
+              <td class="small">{{ ev.actor_name_snapshot }} <span class="text-muted font-monospace">(@{{ ev.actor_username_snapshot }})</span></td>
+              <td class="text-end font-monospace">&#8377;{{ ev.caller_amount_snapshot|floatformat:2 }}</td>
+              <td class="font-monospace small">{{ ev.payout_status_snapshot }}</td>
+              <td class="small text-secondary">{{ ev.note }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body text-muted small">No audit events recorded.</div>
+  {% endif %}
+</div>
+{% endblock %}

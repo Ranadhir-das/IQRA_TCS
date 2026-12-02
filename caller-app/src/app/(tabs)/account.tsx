@@ -18,8 +18,15 @@ import { APP_NAME, APP_VERSION } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
+import {
+  fetchMyAdmissionsSummary,
+  formatInrAmount,
+} from '../../services/admissions.ts';
 import { fetchPeerAppreciationStatus } from '../../services/peerAppreciation.ts';
-import type { PeerAppreciationStatusResponse } from '../../types/index.ts';
+import type {
+  EmployeeAdmissionsSummary,
+  PeerAppreciationStatusResponse,
+} from '../../types/index.ts';
 import {
   formatDateTime,
   formatShortDate,
@@ -87,11 +94,17 @@ export default function EmployeeAccountScreen() {
   const [signingOut, setSigningOut] = useState(false);
   const [peerStatus, setPeerStatus] =
     useState<PeerAppreciationStatusResponse | null>(null);
+  const [admissionSummary, setAdmissionSummary] =
+    useState<EmployeeAdmissionsSummary | null>(null);
 
   const loadPeerStatus = useCallback(async () => {
     try {
-      const data = await fetchPeerAppreciationStatus();
-      setPeerStatus(data);
+      const [peerData, admData] = await Promise.all([
+        fetchPeerAppreciationStatus().catch(() => null),
+        fetchMyAdmissionsSummary().catch(() => null),
+      ]);
+      if (peerData) setPeerStatus(peerData);
+      if (admData) setAdmissionSummary(admData);
     } catch {
       // Ignore silent load errors on Account tab
     }
@@ -204,6 +217,63 @@ export default function EmployeeAccountScreen() {
                 </Text>
               </View>
             </View>
+          </View>
+
+          {/* My Admissions & Credited Payouts Card */}
+          <View style={styles.sectionCard}>
+            <View style={styles.sectionHeaderWithBadge}>
+              <Text style={styles.sectionCardTitleNoMargin}>
+                Admissions &amp; Incentives
+              </Text>
+              <View style={styles.cyclePill}>
+                <Text style={styles.cyclePillText}>
+                  {admissionSummary?.total_admissions ?? 0} Confirmed
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.peerHighlightGrid}>
+              <View style={styles.peerHighlightTile}>
+                <Text style={styles.peerHighlightValue}>
+                  {formatInrAmount(admissionSummary?.total_caller_amount ?? '0.00')}
+                </Text>
+                <Text style={styles.peerHighlightLabel}>Total Credited</Text>
+              </View>
+              <View style={styles.peerHighlightTile}>
+                <Text style={[styles.peerHighlightValue, { color: colors.success }]}>
+                  {formatInrAmount(admissionSummary?.paid_caller_amount ?? '0.00')}
+                </Text>
+                <Text style={styles.peerHighlightLabel}>
+                  Paid ({admissionSummary?.paid_count ?? 0})
+                </Text>
+              </View>
+            </View>
+
+            <ProfileDetailRow
+              label="Pending Payout"
+              value={`${formatInrAmount(admissionSummary?.pending_caller_amount ?? '0.00')} (${admissionSummary?.pending_count ?? 0})`}
+              colors={colors}
+            />
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open My Admissions Ledger"
+              onPress={() => router.push('/admissions')}
+              style={({ pressed }) => [
+                styles.actionRowButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.flexOne}>
+                <Text style={styles.preferenceTitle}>
+                  View My Admissions &amp; Payouts
+                </Text>
+                <Text style={styles.preferenceSubtext}>
+                  Verified student admissions credited to your account
+                </Text>
+              </View>
+              <Text style={styles.chevronText}>›</Text>
+            </Pressable>
           </View>
 
           {/* Monthly Peer Appreciation Interactive Summary Card */}

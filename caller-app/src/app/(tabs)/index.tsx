@@ -20,9 +20,13 @@ import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useAutoDialer } from '../../context/AutoDialerContext.tsx';
+import {
+  fetchMyAdmissionsSummary,
+  formatInrAmount,
+} from '../../services/admissions.ts';
 import { openNativeDialer } from '../../services/dialer.ts';
 import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
-import type { EmployeeLead } from '../../types/index.ts';
+import type { EmployeeAdmissionsSummary, EmployeeLead } from '../../types/index.ts';
 import { formatRelativeTime, getInitials } from '../../utils/format.ts';
 import { useResponsiveLayout } from '../../utils/responsive.ts';
 
@@ -73,6 +77,8 @@ export default function EmployeeHomeScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [admissionSummary, setAdmissionSummary] =
+    useState<EmployeeAdmissionsSummary | null>(null);
 
   const loadDashboard = useCallback(async (isPullRefresh = false) => {
     if (isPullRefresh) {
@@ -83,7 +89,14 @@ export default function EmployeeHomeScreen() {
     setError(null);
 
     try {
-      const summary = await fetchEmployeeWorkspaceSummary();
+      const [summary, admissionsData] = await Promise.all([
+        fetchEmployeeWorkspaceSummary(),
+        fetchMyAdmissionsSummary().catch(() => null),
+      ]);
+
+      if (admissionsData) {
+        setAdmissionSummary(admissionsData);
+      }
 
       setStats({
         greeting: summary.greeting || getFallbackGreeting(),
@@ -471,6 +484,48 @@ export default function EmployeeHomeScreen() {
               </Text>
             </Pressable>
           </View>
+
+          {/* Admissions & Caller Earnings Summary Card */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="View My Admissions and Credited Earnings"
+            onPress={() => router.push('/admissions')}
+            style={({ pressed }) => [
+              styles.admissionsQuickCard,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <View style={styles.admissionsQuickHeader}>
+              <View>
+                <Text style={styles.admissionsQuickEyebrow}>
+                  MY ADMISSIONS &amp; CREDITED AMOUNT
+                </Text>
+                <Text style={styles.admissionsQuickTotal}>
+                  {formatInrAmount(admissionSummary?.total_caller_amount ?? '0.00')}
+                </Text>
+              </View>
+              <View style={styles.admissionsQuickRight}>
+                <View style={styles.admissionsCountBadge}>
+                  <Text style={styles.admissionsCountBadgeText}>
+                    {admissionSummary?.total_admissions ?? 0}{' '}
+                    {admissionSummary?.total_admissions === 1
+                      ? 'Admission'
+                      : 'Admissions'}
+                  </Text>
+                </View>
+                <Text style={styles.admissionsQuickLink}>View ledger ›</Text>
+              </View>
+            </View>
+            <View style={styles.admissionsQuickFooter}>
+              <Text style={styles.admissionsQuickPaid}>
+                Paid: {formatInrAmount(admissionSummary?.paid_caller_amount ?? '0.00')}
+              </Text>
+              <Text style={styles.admissionsQuickDot}>·</Text>
+              <Text style={styles.admissionsQuickPending}>
+                Pending: {formatInrAmount(admissionSummary?.pending_caller_amount ?? '0.00')}
+              </Text>
+            </View>
+          </Pressable>
 
           {/* Assigned Leads Summary & Interactive Pipeline Distribution */}
           <View style={styles.sectionHeaderRow}>
@@ -1398,5 +1453,74 @@ const createStyles = (colors: AppColors) =>
     },
     buttonPressed: {
       opacity: 0.8,
+    },
+    admissionsQuickCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 15,
+      borderWidth: 1,
+      borderColor: colors.border,
+      marginBottom: 18,
+    },
+    admissionsQuickHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: 10,
+    },
+    admissionsQuickEyebrow: {
+      fontSize: 11,
+      fontWeight: '700',
+      letterSpacing: 0.5,
+      color: colors.muted,
+    },
+    admissionsQuickTotal: {
+      fontSize: 22,
+      fontWeight: '800',
+      color: colors.primary,
+      marginTop: 2,
+    },
+    admissionsQuickRight: {
+      alignItems: 'flex-end',
+      gap: 6,
+    },
+    admissionsCountBadge: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+    },
+    admissionsCountBadgeText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    admissionsQuickLink: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    admissionsQuickFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: 10,
+      paddingTop: 9,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+    },
+    admissionsQuickPaid: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: colors.success,
+    },
+    admissionsQuickDot: {
+      fontSize: 12.5,
+      color: colors.muted,
+    },
+    admissionsQuickPending: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: colors.warning,
     },
   });

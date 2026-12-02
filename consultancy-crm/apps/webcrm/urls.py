@@ -58,4 +58,13 @@ urlpatterns = [
     path("app-releases/upload/", views.app_release_upload_view, name="app-release-upload"),
     path("app-releases/<int:pk>/publish/", views.app_release_publish_toggle_view, name="app-release-publish-toggle"),
     path("app-releases/<int:pk>/mandatory/", views.app_release_mandatory_toggle_view, name="app-release-mandatory-toggle"),
+
+    # Admissions & Caller Incentives
+    path("admissions/", views.admission_list_view, name="admission-list"),
+    path("admissions/create/", views.admission_create_view, name="admission-create"),
+    path("admissions/export/", views.admission_export_view, name="admission-export"),
+    path("admissions/<int:pk>/", views.admission_detail_view, name="admission-detail"),
+    path("admissions/<int:pk>/edit/", views.admission_edit_view, name="admission-edit"),
+    path("admissions/<int:pk>/mark-paid/", views.admission_mark_paid_view, name="admission-mark-paid"),
+    path("admissions/<int:pk>/cancel/", views.admission_cancel_view, name="admission-cancel"),
 ]

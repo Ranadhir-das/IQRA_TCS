@@ -1,0 +1,290 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}{% if is_edit %}Edit Admission #{{ admission.id }}{% else %}Record Admission{% endif %} — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}{% if is_edit %}Edit Admission{% else %}Record Admission{% endif %}{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="mb-2">
+      {% if is_edit %}
+        <a href="{% url 'webcrm:admission-detail' admission.id %}" class="btn btn-sm btn-outline-secondary">
+          {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+          <span>Back to admission #{{ admission.id }}</span>
+        </a>
+      {% else %}
+        <a href="{% url 'webcrm:admission-list' %}" class="btn btn-sm btn-outline-secondary">
+          {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+          <span>Back to all admissions</span>
+        </a>
+      {% endif %}
+    </div>
+    <h1 class="crm-page-title">
+      {% if is_edit %}Edit admission #{{ admission.id }}: {{ admission.student_name }}{% else %}Record student admission{% endif %}
+    </h1>
+    <div class="crm-page-subtitle">
+      {% if is_edit %}
+        Update student enrollment details, notes, or pending caller incentive attribution.
+      {% else %}
+        Confirm an admission from an existing CRM lead or direct student and credit the selected caller with their incentive amount (&#8377;).
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">
+      {% if is_edit %}Admission details{% else %}Admission &amp; caller incentive form{% endif %}
+    </div>
+    <span class="card-header-sub">Fields marked with * are required</span>
+  </div>
+  <div class="card-body">
+    {% if form.non_field_errors %}
+      <div class="alert alert-danger mb-4">
+        {% include "webcrm/partials/icon.html" with name="alert-triangle" %}
+        <div>
+          {% for err in form.non_field_errors %}
+            <div>{{ err }}</div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
+    {% if is_edit and payout_locked %}
+      <div class="alert alert-info mb-4">
+        {% include "webcrm/partials/icon.html" with name="info" %}
+        <div>
+          Caller payout (<strong>&#8377;{{ admission.caller_amount|floatformat:2 }}</strong> to <strong>{{ admission.caller_name_snapshot }}</strong>) is already marked <strong>PAID</strong>, so the credited caller and caller amount are locked for financial audit safety.
+        </div>
+      </div>
+    {% endif %}
+
+    <form method="post" novalidate id="admission-form">
+      {% csrf_token %}
+
+      {% if not is_edit %}
+        <!-- Source selector -->
+        <div class="mb-4 p-3" style="background: var(--crm-surface-subtle); border: 1px solid var(--crm-border); border-radius: var(--radius-sm);">
+          <label class="form-label fw-semibold mb-2">1. Admission Source *</label>
+          <div class="d-flex flex-wrap gap-4">
+            {% for radio in form.source_type %}
+              <label class="d-inline-flex align-items-center gap-2" style="cursor: pointer;">
+                {{ radio.tag }}
+                <span class="fw-medium">{{ radio.choice_label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+          {% if form.source_type.errors %}
+            <div class="text-danger small mt-1">{{ form.source_type.errors|join:", " }}</div>
+          {% endif %}
+
+          <div id="crm-lead-selector-row" class="mt-3">
+            <label for="id_lead" class="form-label">Select Existing CRM Lead *</label>
+            {{ form.lead }}
+            {% if form.lead.errors %}
+              <div class="text-danger small mt-1">{{ form.lead.errors|join:", " }}</div>
+            {% endif %}
+            <div class="form-text">
+              Selecting a CRM lead auto-fills student details &amp; assigned caller, and automatically marks the lead as <strong>Converted</strong> upon saving.
+            </div>
+          </div>
+        </div>
+      {% endif %}
+
+      <!-- Caller Credit & Incentive Section -->
+      <div class="mb-4 p-3" style="background: var(--crm-surface-subtle); border: 1px solid var(--crm-border); border-radius: var(--radius-sm);">
+        <div class="fw-semibold mb-3">{% if is_edit %}Caller Credit &amp; Incentive Amount{% else %}2. Credited Caller &amp; Incentive Amount (&#8377;){% endif %}</div>
+        <div class="row">
+          <div class="col-md-6 mb-3">
+            <label for="id_caller" class="form-label">Credited Caller (Employee) *</label>
+            {{ form.caller }}
+            {% if form.caller.errors %}
+              <div class="text-danger small mt-1">{{ form.caller.errors|join:", " }}</div>
+            {% endif %}
+            <div class="form-text">The selected employee receives this admission credit and payout amount in their caller app.</div>
+          </div>
+
+          <div class="col-md-6 mb-3">
+            <label for="id_caller_amount" class="form-label">Caller Amount (&#8377; INR) *</label>
+            {{ form.caller_amount }}
+            {% if form.caller_amount.errors %}
+              <div class="text-danger small mt-1">{{ form.caller_amount.errors|join:", " }}</div>
+            {% endif %}
+            <div class="form-text">Exact incentive / reward amount awarded to the selected caller for this admission.</div>
+          </div>
+
+          {% if not is_edit %}
+            <div class="col-md-5 mb-2 d-flex align-items-center">
+              <div class="form-check">
+                {{ form.mark_as_paid }}
+                <label for="id_mark_as_paid" class="form-label mb-0">
+                  Mark caller payout as <strong>PAID</strong> immediately
+                </label>
+              </div>
+            </div>
+            <div class="col-md-7 mb-2" id="payout-ref-group">
+              <label for="id_payout_reference" class="form-label">Payout Reference (UPI / UTR / Voucher — optional)</label>
+              {{ form.payout_reference }}
+              {% if form.payout_reference.errors %}
+                <div class="text-danger small mt-1">{{ form.payout_reference.errors|join:", " }}</div>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Student & Course Section -->
+      <div class="fw-semibold mb-3">{% if is_edit %}Student &amp; Course Information{% else %}3. Student &amp; Course Information{% endif %}</div>
+      <div class="row">
+        <div class="col-md-6 mb-3">
+          <label for="id_student_name" class="form-label">Student full name *</label>
+          {{ form.student_name }}
+          {% if form.student_name.errors %}
+            <div class="text-danger small mt-1">{{ form.student_name.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-3 mb-3">
+          <label for="id_student_phone" class="form-label">Student phone *</label>
+          {{ form.student_phone }}
+          {% if form.student_phone.errors %}
+            <div class="text-danger small mt-1">{{ form.student_phone.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-3 mb-3">
+          <label for="id_student_email" class="form-label">Student email</label>
+          {{ form.student_email }}
+          {% if form.student_email.errors %}
+            <div class="text-danger small mt-1">{{ form.student_email.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-4 mb-3">
+          <label for="id_course_name" class="form-label">Course / Program *</label>
+          {{ form.course_name }}
+          {% if form.course_name.errors %}
+            <div class="text-danger small mt-1">{{ form.course_name.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-4 mb-3">
+          <label for="id_institute_name" class="form-label">College / Institute</label>
+          {{ form.institute_name }}
+          {% if form.institute_name.errors %}
+            <div class="text-danger small mt-1">{{ form.institute_name.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-2 mb-3">
+          <label for="id_admission_date" class="form-label">Admission date *</label>
+          {{ form.admission_date }}
+          {% if form.admission_date.errors %}
+            <div class="text-danger small mt-1">{{ form.admission_date.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-2 mb-3">
+          <label for="id_student_fee" class="form-label">Student fee (&#8377;)</label>
+          {{ form.student_fee }}
+          {% if form.student_fee.errors %}
+            <div class="text-danger small mt-1">{{ form.student_fee.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-6 mb-3">
+          <label for="id_notes" class="form-label">Caller-visible notes</label>
+          {{ form.notes }}
+          {% if form.notes.errors %}
+            <div class="text-danger small mt-1">{{ form.notes.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-6 mb-3">
+          <label for="id_admin_notes" class="form-label">Admin internal notes (restricted to administrators)</label>
+          {{ form.admin_notes }}
+          {% if form.admin_notes.errors %}
+            <div class="text-danger small mt-1">{{ form.admin_notes.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="d-flex gap-2 mt-2 pt-3" style="border-top: 1px solid var(--crm-border);">
+        <button type="submit" class="btn btn-primary">
+          {% include "webcrm/partials/icon.html" with name="check-circle-2" size="16" %}
+          <span>{% if is_edit %}Save admission changes{% else %}Confirm &amp; record admission{% endif %}</span>
+        </button>
+        {% if is_edit %}
+          <a href="{% url 'webcrm:admission-detail' admission.id %}" class="btn btn-outline-secondary">Cancel</a>
+        {% else %}
+          <a href="{% url 'webcrm:admission-list' %}" class="btn btn-outline-secondary">Cancel</a>
+        {% endif %}
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if not is_edit %}
+  {{ lead_prefill_map|json_script:"lead-prefill-data" }}
+  <script>
+    (function () {
+      var dataEl = document.getElementById('lead-prefill-data');
+      var prefillMap = dataEl ? JSON.parse(dataEl.textContent || '{}') : {};
+      var leadRow = document.getElementById('crm-lead-selector-row');
+      var leadSelect = document.getElementById('id_lead');
+      var callerSelect = document.getElementById('id_caller');
+      var nameInput = document.getElementById('id_student_name');
+      var phoneInput = document.getElementById('id_student_phone');
+      var emailInput = document.getElementById('id_student_email');
+      var courseInput = document.getElementById('id_course_name');
+      var paidCheckbox = document.getElementById('id_mark_as_paid');
+      var payoutRefGroup = document.getElementById('payout-ref-group');
+      var sourceRadios = document.querySelectorAll('input[name="source_type"]');
+
+      function syncSourceVisibility() {
+        var selected = 'LEAD';
+        sourceRadios.forEach(function (radio) {
+          if (radio.checked) selected = radio.value;
+        });
+        if (leadRow) {
+          leadRow.style.display = selected === 'LEAD' ? '' : 'none';
+        }
+        if (selected === 'EXTERNAL' && leadSelect) {
+          leadSelect.value = '';
+        }
+      }
+
+      function syncPayoutRef() {
+        if (!payoutRefGroup || !paidCheckbox) return;
+        payoutRefGroup.style.opacity = paidCheckbox.checked ? '1' : '0.6';
+      }
+
+      sourceRadios.forEach(function (radio) {
+        radio.addEventListener('change', syncSourceVisibility);
+      });
+
+      if (leadSelect) {
+        leadSelect.addEventListener('change', function () {
+          var info = prefillMap[leadSelect.value];
+          if (!info) return;
+          if (nameInput) nameInput.value = info.name || '';
+          if (phoneInput) phoneInput.value = info.phone || '';
+          if (emailInput) emailInput.value = info.email || '';
+          if (courseInput && info.course) courseInput.value = info.course;
+          if (callerSelect && info.assigned_to_id) {
+            callerSelect.value = String(info.assigned_to_id);
+          }
+        });
+      }
+
+      if (paidCheckbox) {
+        paidCheckbox.addEventListener('change', syncPayoutRef);
+      }
+
+      syncSourceVisibility();
+      syncPayoutRef();
+    })();
+  </script>
+{% endif %}
+{% endblock %}

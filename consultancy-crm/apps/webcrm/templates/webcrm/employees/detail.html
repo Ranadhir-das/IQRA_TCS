@@ -92,6 +92,48 @@
   </div>
 {% endif %}
 
+<!-- Admissions & Caller Incentive Summary -->
+{% if admission_summary %}
+  <div class="card mb-4">
+    <div class="card-header">
+      <div class="card-header-title">
+        <span>Admissions &amp; Caller Incentives</span>
+        <span class="crm-mono-tag">{{ admission_summary.total_admissions }} confirmed</span>
+      </div>
+      <div class="d-flex gap-2">
+        {% if employee.is_active %}
+          <a href="{% url 'webcrm:admission-create' %}?caller_id={{ employee.id }}" class="btn btn-sm btn-success">
+            Record admission
+          </a>
+        {% endif %}
+        <a href="{% url 'webcrm:admission-list' %}?caller_id={{ employee.id }}" class="btn btn-sm btn-outline-primary">
+          Inspect payouts
+        </a>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="row">
+        <div class="col-md-3">
+          <div class="small text-muted">Confirmed admissions</div>
+          <div class="fw-semibold mt-1">{{ admission_summary.total_admissions }} <span class="text-muted small">({{ admission_summary.this_month_admissions }} this month)</span></div>
+        </div>
+        <div class="col-md-3">
+          <div class="small text-muted">Total caller amount</div>
+          <div class="fw-semibold mt-1 text-primary">&#8377;{{ admission_summary.total_caller_amount }}</div>
+        </div>
+        <div class="col-md-3">
+          <div class="small text-muted">Paid out</div>
+          <div class="fw-semibold mt-1 text-success">&#8377;{{ admission_summary.paid_caller_amount }} <span class="text-muted small">({{ admission_summary.paid_count }})</span></div>
+        </div>
+        <div class="col-md-3">
+          <div class="small text-muted">Pending payout</div>
+          <div class="fw-semibold mt-1 {% if admission_summary.pending_count > 0 %}text-warning{% else %}text-secondary{% endif %}">&#8377;{{ admission_summary.pending_caller_amount }} <span class="text-muted small">({{ admission_summary.pending_count }})</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endif %}
+
 <!-- Separate Monthly Peer Appreciation Summary (Not Merged with Call/Lead Productivity) -->
 {% if peer_appreciation %}
   <div class="card mb-4">

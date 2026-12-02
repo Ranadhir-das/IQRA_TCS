@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "apps.reports",
     "apps.appreciation",
     "apps.releases",
+    "apps.admissions",
     "apps.webcrm",
 ]
 

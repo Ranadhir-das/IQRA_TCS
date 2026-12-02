@@ -67,4 +67,10 @@ urlpatterns = [
     path("admissions/<int:pk>/edit/", views.admission_edit_view, name="admission-edit"),
     path("admissions/<int:pk>/mark-paid/", views.admission_mark_paid_view, name="admission-mark-paid"),
     path("admissions/<int:pk>/cancel/", views.admission_cancel_view, name="admission-cancel"),
+
+    # Employee Stars & Points Recognition
+    path("stars-points/", views.recognition_list_view, name="recognition-list"),
+    path("stars-points/award/", views.recognition_award_view, name="recognition-award"),
+    path("stars-points/export/", views.recognition_export_view, name="recognition-export"),
+    path("stars-points/<int:pk>/revoke/", views.recognition_revoke_view, name="recognition-revoke"),
 ]

@@ -525,3 +525,56 @@ export interface AdmissionListQueryParams {
   page?: number;
   page_size?: number;
 }
+
+// ─── Phase 7: Employee Stars & Points Recognition ───────────────────────────
+
+export type RecognitionAwardType = 'STARS' | 'POINTS' | 'BOTH';
+
+export type RecognitionCategory =
+  | 'PERFORMANCE'
+  | 'ADMISSION_BONUS'
+  | 'PUNCTUALITY'
+  | 'TEAMWORK'
+  | 'SPECIAL'
+  | 'ADJUSTMENT';
+
+/**
+ * Caller-facing star/point recognition award returned by `GET /api/v1/recognition/`
+ * (`EmployeeOwnRewardSerializer`). Never includes admin-only internal notes.
+ */
+export interface EmployeeRewardItem {
+  id: number;
+  award_type: RecognitionAwardType;
+  award_type_display: string;
+  category: RecognitionCategory;
+  category_display: string;
+  stars: number;
+  points: number;
+  title: string;
+  reason: string;
+  awarded_by_name: string;
+  created_at: string;
+}
+
+/**
+ * Server-computed employee stars & points summary shown on the Employee Profile
+ * (`GET /api/v1/recognition/summary/`).
+ */
+export interface EmployeeRecognitionSummary {
+  timezone: string;
+  total_stars: number;
+  total_points: number;
+  this_month_stars: number;
+  this_month_points: number;
+  awards_count: number;
+  badge_tier: string;
+  recent_awards: EmployeeRewardItem[];
+}
+
+export interface RecognitionListQueryParams {
+  award_type?: RecognitionAwardType;
+  category?: RecognitionCategory;
+  search?: string;
+  page?: number;
+  page_size?: number;
+}

@@ -104,6 +104,7 @@ function RootNavigator() {
           <Stack.Screen name="auto-dialer" />
           <Stack.Screen name="peer-appreciation" />
           <Stack.Screen name="admissions" />
+          <Stack.Screen name="recognition" />
         </Stack.Protected>
       </Stack>
       {isEmployeeAuthenticated ? <PeerAppreciationModal /> : null}

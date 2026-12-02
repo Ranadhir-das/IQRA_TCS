@@ -23,8 +23,13 @@ import {
   formatInrAmount,
 } from '../../services/admissions.ts';
 import { fetchPeerAppreciationStatus } from '../../services/peerAppreciation.ts';
+import {
+  fetchMyRecognitionSummary,
+  formatPointsCount,
+} from '../../services/recognition.ts';
 import type {
   EmployeeAdmissionsSummary,
+  EmployeeRecognitionSummary,
   PeerAppreciationStatusResponse,
 } from '../../types/index.ts';
 import {
@@ -96,15 +101,19 @@ export default function EmployeeAccountScreen() {
     useState<PeerAppreciationStatusResponse | null>(null);
   const [admissionSummary, setAdmissionSummary] =
     useState<EmployeeAdmissionsSummary | null>(null);
+  const [recognitionSummary, setRecognitionSummary] =
+    useState<EmployeeRecognitionSummary | null>(null);
 
   const loadPeerStatus = useCallback(async () => {
     try {
-      const [peerData, admData] = await Promise.all([
+      const [peerData, admData, recogData] = await Promise.all([
         fetchPeerAppreciationStatus().catch(() => null),
         fetchMyAdmissionsSummary().catch(() => null),
+        fetchMyRecognitionSummary().catch(() => null),
       ]);
       if (peerData) setPeerStatus(peerData);
       if (admData) setAdmissionSummary(admData);
+      if (recogData) setRecognitionSummary(recogData);
     } catch {
       // Ignore silent load errors on Account tab
     }
@@ -217,6 +226,97 @@ export default function EmployeeAccountScreen() {
                 </Text>
               </View>
             </View>
+
+            {/* Profile Hero Stars & Points Strip */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View Stars and Points Recognition"
+              onPress={() => router.push('/recognition')}
+              style={({ pressed }) => [
+                styles.profileAwardsStrip,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.profileStarPill}>
+                <Text style={styles.profileStarPillText}>
+                  ★ {recognitionSummary?.total_stars ?? 0}{' '}
+                  {recognitionSummary?.total_stars === 1 ? 'Star' : 'Stars'}
+                </Text>
+              </View>
+              <View style={styles.profilePointsPill}>
+                <Text style={styles.profilePointsPillText}>
+                  {formatPointsCount(recognitionSummary?.total_points ?? 0)}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+
+          {/* Admin Stars & Points Recognition Card */}
+          <View style={styles.sectionCard}>
+            <View style={styles.sectionHeaderWithBadge}>
+              <Text style={styles.sectionCardTitleNoMargin}>
+                Stars &amp; Points Recognition
+              </Text>
+              <View style={styles.starTierPill}>
+                <Text style={styles.starTierPillText}>
+                  {recognitionSummary?.badge_tier ?? 'New Member'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.peerHighlightGrid}>
+              <View style={styles.peerHighlightTile}>
+                <Text style={[styles.peerHighlightValue, { color: colors.warning }]}>
+                  ★ {recognitionSummary?.total_stars ?? 0}
+                </Text>
+                <Text style={styles.peerHighlightLabel}>Total Stars</Text>
+              </View>
+              <View style={styles.peerHighlightTile}>
+                <Text style={styles.peerHighlightValue}>
+                  {formatPointsCount(recognitionSummary?.total_points ?? 0)}
+                </Text>
+                <Text style={styles.peerHighlightLabel}>Total Points</Text>
+              </View>
+            </View>
+
+            <ProfileDetailRow
+              label="This Month (IST)"
+              value={`★ ${recognitionSummary?.this_month_stars ?? 0} · ${formatPointsCount(recognitionSummary?.this_month_points ?? 0)}`}
+              colors={colors}
+            />
+
+            {recognitionSummary?.recent_awards?.[0] ? (
+              <ProfileDetailRow
+                label="Latest Recognition"
+                value={
+                  recognitionSummary.recent_awards[0].title ||
+                  recognitionSummary.recent_awards[0].reason ||
+                  recognitionSummary.recent_awards[0].category_display
+                }
+                colors={colors}
+              />
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Stars and Points History"
+              onPress={() => router.push('/recognition')}
+              style={({ pressed }) => [
+                styles.actionRowButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.flexOne}>
+                <Text style={styles.preferenceTitle}>
+                  View Stars &amp; Points History
+                </Text>
+                <Text style={styles.preferenceSubtext}>
+                  {recognitionSummary?.awards_count ?? 0} admin recognition{' '}
+                  {recognitionSummary?.awards_count === 1 ? 'award' : 'awards'} received
+                </Text>
+              </View>
+              <Text style={styles.chevronText}>›</Text>
+            </Pressable>
           </View>
 
           {/* My Admissions & Credited Payouts Card */}
@@ -765,5 +865,49 @@ const createStyles = (colors: AppColors) =>
     },
     buttonPressed: {
       opacity: 0.78,
+    },
+    profileAwardsStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      marginTop: 12,
+      paddingTop: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      width: '100%',
+    },
+    profileStarPill: {
+      backgroundColor: colors.warningSoft,
+      paddingHorizontal: 12,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    profileStarPillText: {
+      fontSize: 12.5,
+      fontWeight: '800',
+      color: colors.warning,
+    },
+    profilePointsPill: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 12,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    profilePointsPillText: {
+      fontSize: 12.5,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    starTierPill: {
+      backgroundColor: colors.warningSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 3.5,
+      borderRadius: 999,
+    },
+    starTierPillText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.warning,
     },
   });

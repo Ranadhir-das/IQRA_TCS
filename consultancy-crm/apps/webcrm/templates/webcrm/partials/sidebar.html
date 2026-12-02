@@ -133,6 +133,14 @@
           </a>
         </li>
         <li class="crm-nav-item">
+          <a href="{% url 'webcrm:recognition-list' %}"
+             class="crm-nav-link {% if active_nav == 'recognition' %}active{% endif %}"
+             title="Stars &amp; Points">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="star" %}</span>
+            <span class="crm-nav-label">Stars &amp; Points</span>
+          </a>
+        </li>
+        <li class="crm-nav-item">
           <a href="{% url 'webcrm:peer-appreciation-list' %}"
              class="crm-nav-link {% if active_nav == 'peer_appreciation' %}active{% endif %}"
              title="Peer Appreciation">

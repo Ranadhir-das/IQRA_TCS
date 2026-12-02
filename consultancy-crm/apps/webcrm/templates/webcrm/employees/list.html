@@ -71,6 +71,7 @@
             <th class="text-end">Unique leads</th>
             <th class="text-end">Pending F/U</th>
             <th class="text-end">Overdue</th>
+            <th class="text-end">Stars &amp; Points</th>
             <th class="text-end">Peer rating ({{ current_appreciation_month }})</th>
             <th class="text-end">Actions</th>
           </tr>
@@ -104,6 +105,14 @@
                 {{ emp.overdue_followups_count }}
               </td>
               <td class="text-end">
+                {% if emp.total_stars > 0 or emp.total_points > 0 %}
+                  <span class="badge bg-warning">&#9733; {{ emp.total_stars }}</span>
+                  <div class="small text-secondary font-monospace">{{ emp.total_points }} pts</div>
+                {% else %}
+                  <span class="text-muted">&mdash;</span>
+                {% endif %}
+              </td>
+              <td class="text-end">
                 {% if emp.peer_rating_count > 0 %}
                   <span class="badge bg-info">{{ emp.peer_rating_avg|floatformat:1 }} / 10</span>
                   <div class="small text-muted">{{ emp.peer_rating_count }} rev</div>
@@ -117,7 +126,7 @@
             </tr>
           {% empty %}
             <tr>
-              <td colspan="10">
+              <td colspan="11">
                 {% include "webcrm/partials/empty_state.html" with icon="user-check" title="No employees match the current filters" description="Adjust the search query or create a new calling employee account." %}
               </td>
             </tr>

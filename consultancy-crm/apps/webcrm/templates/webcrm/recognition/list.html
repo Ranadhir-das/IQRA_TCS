@@ -1,0 +1,335 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Employee Stars &amp; Points — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Employee Stars &amp; Points{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <h1 class="crm-page-title">Employee Stars &amp; Points</h1>
+    <div class="crm-page-subtitle">
+      Award individual employees stars or points for performance, punctuality, and excellence — reflected live on each employee's profile.
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:recognition-export' %}?{% if filters.employee_id %}employee_id={{ filters.employee_id }}&{% endif %}{% if filters.award_type %}award_type={{ filters.award_type }}&{% endif %}{% if filters.category %}category={{ filters.category }}&{% endif %}{% if filters.include_revoked %}include_revoked=1&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=csv"
+       class="btn btn-outline-secondary">
+      {% include "webcrm/partials/icon.html" with name="download" size="16" %}
+      <span>Export CSV</span>
+    </a>
+    <a href="{% url 'webcrm:recognition-export' %}?{% if filters.employee_id %}employee_id={{ filters.employee_id }}&{% endif %}{% if filters.award_type %}award_type={{ filters.award_type }}&{% endif %}{% if filters.category %}category={{ filters.category }}&{% endif %}{% if filters.include_revoked %}include_revoked=1&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=xlsx"
+       class="btn btn-outline-secondary">
+      {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="16" %}
+      <span>Export XLSX</span>
+    </a>
+  </div>
+</div>
+
+{% if filter_error %}
+  <div class="alert alert-danger mb-4">
+    {% include "webcrm/partials/icon.html" with name="alert-triangle" %}
+    <div>{{ filter_error }}</div>
+  </div>
+{% endif %}
+
+<!-- KPI Summary Deck -->
+<div class="row mb-4">
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Total stars awarded</div>
+        <div class="metric-value text-warning font-monospace">&#9733; {{ summary.total_stars }}</div>
+      </div>
+      <div class="metric-sub">This month: <strong class="text-secondary">&#9733; {{ summary.this_month_stars }}</strong></div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Total points awarded</div>
+        <div class="metric-value text-primary font-monospace">{{ summary.total_points }} pts</div>
+      </div>
+      <div class="metric-sub">This month: <strong class="text-secondary">{{ summary.this_month_points }} pts</strong></div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Active awards</div>
+        <div class="metric-value">{{ summary.awards_count }}</div>
+      </div>
+      <div class="metric-sub">Matching current audit filters</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Recognized employees</div>
+        <div class="metric-value">{{ summary.employees_recognized }}</div>
+      </div>
+      <div class="metric-sub">Distinct calling team members</div>
+    </div>
+  </div>
+</div>
+
+<div class="row mb-4">
+  <!-- Give Stars / Points Form -->
+  <div class="col-lg-5 mb-4">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div class="card-header-title">
+          {% include "webcrm/partials/icon.html" with name="star" size="16" %}
+          <span>Give Stars or Points</span>
+        </div>
+        <span class="card-header-sub">Instant profile update</span>
+      </div>
+      <div class="card-body">
+        <form method="post" action="{% url 'webcrm:recognition-award' %}" id="award-recognition-form">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+
+          <div class="mb-3">
+            <label for="id_employee" class="form-label">Select Employee *</label>
+            {{ form.employee }}
+          </div>
+
+          <div class="row">
+            <div class="col-md-6 mb-3">
+              <label for="id_stars" class="form-label">Stars (&#9733;)</label>
+              {{ form.stars }}
+              <div class="d-flex gap-1 mt-2 flex-wrap">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-preset-stars="1">+1 &#9733;</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-preset-stars="3">+3 &#9733;</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-preset-stars="5">+5 &#9733;</button>
+              </div>
+            </div>
+            <div class="col-md-6 mb-3">
+              <label for="id_points" class="form-label">Points</label>
+              {{ form.points }}
+              <div class="d-flex gap-1 mt-2 flex-wrap">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-preset-points="50">+50</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-preset-points="100">+100</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-preset-points="500">+500</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label for="id_category" class="form-label">Category</label>
+            {{ form.category }}
+          </div>
+
+          <div class="mb-3">
+            <label for="id_title" class="form-label">Badge Title (optional)</label>
+            {{ form.title }}
+          </div>
+
+          <div class="mb-3">
+            <label for="id_reason" class="form-label">Appreciation Message (visible on employee profile)</label>
+            {{ form.reason }}
+          </div>
+
+          <div class="mb-3">
+            <label for="id_admin_notes" class="form-label">Admin Internal Notes (restricted to admins)</label>
+            {{ form.admin_notes }}
+          </div>
+
+          <button type="submit" class="btn btn-primary w-100">
+            {% include "webcrm/partials/icon.html" with name="star" size="16" %}
+            <span>Award Stars / Points</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Employee Leaderboard -->
+  <div class="col-lg-7 mb-4">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div class="card-header-title">Employee Recognition Standings</div>
+        <span class="card-header-sub">Active totals by employee</span>
+      </div>
+      {% if leaderboard %}
+        <div class="table-responsive">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Tier</th>
+                <th class="text-end">Stars</th>
+                <th class="text-end">Points</th>
+                <th class="text-end">Awards</th>
+                <th class="text-end">Profile</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in leaderboard %}
+                <tr>
+                  <td>
+                    <a href="{% url 'webcrm:employee-detail' row.employee_id %}" class="fw-medium">{{ row.employee_name }}</a>
+                    <div class="small text-muted font-monospace">@{{ row.employee_username }}</div>
+                  </td>
+                  <td><span class="crm-mono-tag">{{ row.badge_tier }}</span></td>
+                  <td class="text-end font-monospace fw-semibold text-warning">&#9733; {{ row.total_stars }}</td>
+                  <td class="text-end font-monospace fw-semibold text-primary">{{ row.total_points }} pts</td>
+                  <td class="text-end font-monospace">{{ row.awards_count }}</td>
+                  <td class="text-end">
+                    <a href="{% url 'webcrm:employee-detail' row.employee_id %}" class="btn btn-sm btn-outline-secondary">Open</a>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="card-body">
+          {% include "webcrm/partials/empty_state.html" with icon="star" title="No stars or points awarded yet" description="Use the form on the left or open any employee profile to award stars or points." %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="{% url 'webcrm:recognition-list' %}" class="row align-items-end">
+      <div class="col-md-3 mb-2">
+        <label for="rec-search" class="form-label">Search</label>
+        <input id="rec-search" type="text" name="search" value="{{ filters.search }}" class="form-control" placeholder="Employee, title, message...">
+      </div>
+      <div class="col-md-3 mb-2">
+        <label for="rec-employee" class="form-label">Employee</label>
+        <select id="rec-employee" name="employee_id" class="form-select">
+          <option value="" {% if not filters.employee_id %}selected{% endif %}>All employees</option>
+          {% for emp in employees %}
+            <option value="{{ emp.id }}" {% if filters.employee_id == emp.id %}selected{% endif %}>
+              {{ emp.get_full_name|default:emp.username }} (@{{ emp.username }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 mb-2">
+        <label for="rec-type" class="form-label">Reward Type</label>
+        <select id="rec-type" name="award_type" class="form-select">
+          <option value="" {% if not filters.award_type %}selected{% endif %}>All types</option>
+          {% for value, label in award_type_choices %}
+            <option value="{{ value }}" {% if filters.award_type == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 mb-2">
+        <label for="rec-cat" class="form-label">Category</label>
+        <select id="rec-cat" name="category" class="form-select">
+          <option value="" {% if not filters.category %}selected{% endif %}>All categories</option>
+          {% for value, label in category_choices %}
+            <option value="{{ value }}" {% if filters.category == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 mb-2">
+        <div class="form-check mb-2">
+          <input id="rec-revoked" type="checkbox" name="include_revoked" value="1" class="form-check-input" {% if filters.include_revoked %}checked{% endif %}>
+          <label for="rec-revoked" class="form-label mb-0 small">Include revoked</label>
+        </div>
+        <div class="d-flex gap-2">
+          <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+          <a href="{% url 'webcrm:recognition-list' %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Recognition Ledger Table -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">Recognition Audit Ledger</div>
+    <span class="card-header-sub">{{ page_obj.paginator.count }} record{{ page_obj.paginator.count|pluralize }}</span>
+  </div>
+  {% if page_obj.object_list %}
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Date (IST)</th>
+            <th>Employee</th>
+            <th>Stars &amp; Points</th>
+            <th>Category &amp; Message</th>
+            <th>Awarded By</th>
+            <th class="text-end">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rw in page_obj.object_list %}
+            <tr>
+              <td class="font-monospace small">{{ rw.created_at|date:"Y-m-d H:i" }}</td>
+              <td>
+                <a href="{% url 'webcrm:employee-detail' rw.employee_id %}" class="fw-medium">{{ rw.employee_name_snapshot }}</a>
+                <div class="small text-muted font-monospace">@{{ rw.employee_username_snapshot }}</div>
+              </td>
+              <td>
+                <div class="d-flex flex-wrap gap-1">
+                  {% if rw.stars %}
+                    <span class="badge bg-warning">{% if rw.stars > 0 %}+{% endif %}{{ rw.stars }} &#9733;</span>
+                  {% endif %}
+                  {% if rw.points %}
+                    <span class="badge bg-primary">{% if rw.points > 0 %}+{% endif %}{{ rw.points }} pts</span>
+                  {% endif %}
+                  {% if rw.is_revoked %}
+                    <span class="badge bg-danger">Revoked</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td>
+                <div class="fw-medium small">{{ rw.title|default:rw.get_category_display }}</div>
+                <div class="small text-muted">{{ rw.get_category_display }}</div>
+                {% if rw.reason %}
+                  <div class="small text-secondary mt-1">{{ rw.reason }}</div>
+                {% endif %}
+              </td>
+              <td class="small font-monospace text-muted">@{{ rw.awarded_by_username_snapshot }}</td>
+              <td class="text-end">
+                {% if not rw.is_revoked %}
+                  <form method="post" action="{% url 'webcrm:recognition-revoke' rw.id %}" class="d-inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit" class="btn btn-sm btn-outline-danger"
+                            data-confirm="Revoke recognition #{{ rw.id }} from {{ rw.employee_name_snapshot }}?">
+                      Revoke
+                    </button>
+                  </form>
+                {% else %}
+                  <span class="small text-muted">Revoked</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card-body">
+      {% include "webcrm/partials/empty_state.html" with icon="star" title="No recognition records found" description="Try adjusting the filters or award stars/points to a calling team member above." %}
+    </div>
+  {% endif %}
+</div>
+
+<script>
+  (function () {
+    var starsInput = document.getElementById('id_stars');
+    var pointsInput = document.getElementById('id_points');
+    document.querySelectorAll('[data-preset-stars]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (starsInput) starsInput.value = btn.getAttribute('data-preset-stars') || '0';
+      });
+    });
+    document.querySelectorAll('[data-preset-points]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (pointsInput) pointsInput.value = btn.getAttribute('data-preset-points') || '0';
+      });
+    });
+  })();
+</script>
+{% endblock %}

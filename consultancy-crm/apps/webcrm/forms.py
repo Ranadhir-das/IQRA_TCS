@@ -370,3 +370,108 @@ class AdmissionForm(forms.Form):
                 lambda lead: f"#{lead.id} — {lead.name} ({lead.phone})"
                 + (f" · {lead.course_interest}" if lead.course_interest else "")
             )
+
+
+class EmployeeRewardForm(forms.Form):
+    """Form for administrators to award stars and/or points to an active employee."""
+
+    employee = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        required=True,
+        empty_label="— Select calling employee —",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    stars = forms.IntegerField(
+        required=False,
+        initial=0,
+        min_value=-100,
+        max_value=100,
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "min": "-100",
+                "max": "100",
+                "step": "1",
+                "placeholder": "e.g. 1, 3, or 5",
+            }
+        ),
+    )
+    points = forms.IntegerField(
+        required=False,
+        initial=0,
+        min_value=-100000,
+        max_value=100000,
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "min": "-100000",
+                "max": "100000",
+                "step": "1",
+                "placeholder": "e.g. 50, 100, or 500",
+            }
+        ),
+    )
+    category = forms.ChoiceField(
+        choices=[],
+        required=False,
+        initial="PERFORMANCE",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    title = forms.CharField(
+        max_length=120,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "e.g. Star Performer of the Week (optional)",
+            }
+        ),
+    )
+    reason = forms.CharField(
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 2,
+                "placeholder": "Appreciation message shown on the employee's profile",
+            }
+        ),
+    )
+    admin_notes = forms.CharField(
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 2,
+                "placeholder": "Optional internal admin notes (never shown to employees)",
+            }
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        from apps.recognition.models import EmployeeReward
+
+        super().__init__(*args, **kwargs)
+        self.fields["category"].choices = EmployeeReward.Category.choices
+        self.fields["employee"].queryset = User.objects.filter(
+            role=User.Role.EMPLOYEE,
+            is_active=True,
+            is_superuser=False,
+        ).order_by("first_name", "last_name", "username")
+        self.fields["employee"].label_from_instance = (
+            lambda u: f"{(u.get_full_name() or '').strip() or u.username} (@{u.username})"
+        )
+
+    def clean(self):
+        cleaned = super().clean()
+        stars = cleaned.get("stars") or 0
+        points = cleaned.get("points") or 0
+        cleaned["stars"] = stars
+        cleaned["points"] = points
+        if stars == 0 and points == 0:
+            raise forms.ValidationError(
+                "Enter at least 1 star or non-zero points to award."
+            )
+        return cleaned

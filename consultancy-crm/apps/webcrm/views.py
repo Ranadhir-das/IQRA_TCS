@@ -83,6 +83,7 @@ from .forms import (
     AdminWebLoginForm,
     AdmissionForm,
     AppReleaseUploadForm,
+    EmployeeRewardForm,
     LeadForm,
     LeadImportUploadForm,
 )
@@ -1304,6 +1305,10 @@ def employee_list_view(request):
                 int(row["rev_count"] or 0),
             )
 
+    from apps.recognition.services import build_employee_recognition_map
+
+    recognition_map = build_employee_recognition_map(emp_ids)
+
     for emp in page_obj.object_list:
         emp.average_call_duration_seconds = (
             round(emp.total_call_duration_seconds / emp.calls_count, 2)
@@ -1313,6 +1318,10 @@ def employee_list_view(request):
         avg_val, cnt_val = peer_map.get(emp.id, (None, 0))
         emp.peer_rating_avg = avg_val
         emp.peer_rating_count = cnt_val
+        stars_val, points_val, rewards_cnt = recognition_map.get(emp.id, (0, 0, 0))
+        emp.total_stars = stars_val
+        emp.total_points = points_val
+        emp.rewards_count = rewards_cnt
 
     return render(
         request,
@@ -1432,12 +1441,19 @@ def _build_employee_detail_context(
     }
     from apps.admissions.models import Admission
     from apps.admissions.services import build_admissions_summary
+    from apps.recognition.models import EmployeeReward
+    from apps.recognition.services import build_employee_recognition_summary
 
     admission_summary = build_admissions_summary(caller=employee)
     recent_admissions = list(
         Admission.objects.filter(caller=employee)
         .select_related("lead")
         .order_by("-admission_date", "-created_at", "-id")[:10]
+    )
+    recognition_summary = build_employee_recognition_summary(employee=employee)
+    recent_rewards = list(
+        EmployeeReward.objects.filter(employee=employee)
+        .order_by("-created_at", "-id")[:10]
     )
     context = {
         "active_nav": "employees",
@@ -1450,6 +1466,9 @@ def _build_employee_detail_context(
         "peer_appreciation": peer_appreciation,
         "admission_summary": admission_summary,
         "recent_admissions": recent_admissions,
+        "recognition_summary": recognition_summary,
+        "recent_rewards": recent_rewards,
+        "reward_categories": EmployeeReward.Category.choices,
     }
     if password_error is not None:
         context["password_error"] = password_error
@@ -2733,6 +2752,222 @@ def admission_export_view(request):
         )
 
     safe_base = sanitize_filename("iqra_tcs_admissions_payouts")
+    if export_format == "xlsx":
+        content = render_xlsx_bytes(headers, rows)
+        content_type = XLSX_CONTENT_TYPE
+        filename = f"{safe_base}.xlsx"
+    else:
+        content = render_csv_bytes(headers, rows)
+        content_type = CSV_CONTENT_TYPE
+        filename = f"{safe_base}.csv"
+
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Employee Stars & Points Recognition (/crm/stars-points/)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _build_filtered_recognition_queryset(request):
+    """Parse and apply filter query parameters for recognition list & export views."""
+    from apps.recognition.api.serializers import EmployeeRewardFilterSerializer
+    from apps.recognition.api.views import _apply_filters
+    from apps.recognition.models import EmployeeReward
+
+    raw = {}
+    for key in ("employee_id", "award_type", "category", "search"):
+        val = (request.GET.get(key) or "").strip()
+        if val:
+            if key == "employee_id" and val.isdigit():
+                raw[key] = int(val)
+            else:
+                raw[key] = val
+    include_revoked_raw = (request.GET.get("include_revoked") or "").strip().lower()
+    if include_revoked_raw in ("1", "true", "yes", "on"):
+        raw["include_revoked"] = True
+
+    filter_error = None
+    validated = {}
+    if raw:
+        serializer = EmployeeRewardFilterSerializer(data=raw)
+        if serializer.is_valid():
+            validated = serializer.validated_data
+        else:
+            filter_error = _format_drf_error(DRFValidationError(serializer.errors))
+
+    qs = EmployeeReward.objects.all()
+    if validated:
+        qs = _apply_filters(qs, validated, is_admin=True)
+    else:
+        qs = qs.filter(is_revoked=False)
+    qs = qs.order_by("-created_at", "-id")
+    return qs, raw, validated, filter_error
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def recognition_list_view(request):
+    """GET /crm/stars-points/ — Admin Stars & Points hub, quick award form, and leaderboard."""
+    from apps.recognition.models import EmployeeReward
+    from apps.recognition.services import (
+        build_employee_recognition_summary,
+        build_recognition_leaderboard,
+    )
+
+    qs, raw_filters, validated_filters, filter_error = _build_filtered_recognition_queryset(request)
+    summary = build_employee_recognition_summary(queryset=qs)
+    leaderboard = build_recognition_leaderboard(queryset=qs)
+    page_obj = _paginate(request, qs, per_page=20)
+
+    initial_form = {}
+    if validated_filters.get("employee_id"):
+        initial_form["employee"] = validated_filters["employee_id"]
+
+    return render(
+        request,
+        "webcrm/recognition/list.html",
+        {
+            "active_nav": "recognition",
+            "form": EmployeeRewardForm(initial=initial_form),
+            "page_obj": page_obj,
+            "summary": summary,
+            "leaderboard": leaderboard,
+            "employees": _all_employees(),
+            "award_type_choices": EmployeeReward.AwardType.choices,
+            "category_choices": EmployeeReward.Category.choices,
+            "filter_error": filter_error,
+            "filters": {
+                "employee_id": validated_filters.get("employee_id"),
+                "award_type": validated_filters.get("award_type", ""),
+                "category": validated_filters.get("category", ""),
+                "include_revoked": bool(validated_filters.get("include_revoked", False)),
+                "search": raw_filters.get("search", ""),
+            },
+        },
+        status=400 if filter_error else 200,
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def recognition_award_view(request):
+    """POST /crm/stars-points/award/ — Grant stars and/or points to an active employee."""
+    from apps.recognition.services import grant_employee_reward
+
+    form = EmployeeRewardForm(request.POST)
+    next_url = _safe_next_url(request, default_name="webcrm:recognition-list")
+
+    if form.is_valid():
+        cd = form.cleaned_data
+        try:
+            reward = grant_employee_reward(
+                actor=request.user,
+                employee=cd["employee"],
+                stars=cd["stars"],
+                points=cd["points"],
+                category=cd.get("category") or "PERFORMANCE",
+                title=cd.get("title") or "",
+                reason=cd.get("reason") or "",
+                admin_notes=cd.get("admin_notes") or "",
+            )
+            parts = []
+            if reward.stars:
+                parts.append(f"{reward.stars:+d} ★")
+            if reward.points:
+                parts.append(f"{reward.points:+d} pts")
+            messages.success(
+                request,
+                f"Awarded {' & '.join(parts)} to {reward.employee_name_snapshot} (@{reward.employee_username_snapshot}).",
+            )
+            return redirect(next_url)
+        except DRFValidationError as exc:
+            messages.error(request, _format_drf_error(exc))
+            return redirect(next_url)
+
+    err_parts = []
+    for field, errs in form.errors.items():
+        if field == "__all__":
+            err_parts.extend(str(e) for e in errs)
+        else:
+            err_parts.append(f"{field}: {' '.join(str(e) for e in errs)}")
+    messages.error(request, " | ".join(err_parts) or "Invalid stars/points award payload.")
+    return redirect(next_url)
+
+
+@crm_admin_required
+@require_POST_only
+def recognition_revoke_view(request, pk: int):
+    """POST /crm/stars-points/<pk>/revoke/ — Soft-revoke a recognition entry."""
+    from apps.recognition.models import EmployeeReward
+    from apps.recognition.services import RecognitionConflictError, revoke_employee_reward
+
+    reward = get_object_or_404(EmployeeReward, pk=pk)
+    reason = (request.POST.get("reason") or "").strip()
+    next_url = _safe_next_url(request, default_name="webcrm:recognition-list")
+    try:
+        revoke_employee_reward(reward_id=reward.pk, actor=request.user, reason=reason)
+        messages.warning(
+            request,
+            f"Revoked recognition #{reward.pk} for {reward.employee_name_snapshot}.",
+        )
+    except (DRFValidationError, RecognitionConflictError) as exc:
+        messages.error(request, _format_drf_error(exc))
+    return redirect(next_url)
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def recognition_export_view(request):
+    """GET /crm/stars-points/export/ — Export filtered stars & points ledger as CSV or XLSX."""
+    qs, _, _, filter_error = _build_filtered_recognition_queryset(request)
+    if filter_error:
+        messages.error(request, filter_error)
+        return redirect("webcrm:recognition-list")
+
+    export_format = (request.GET.get("export_format") or "csv").strip().lower()
+    if export_format not in ("csv", "xlsx"):
+        export_format = "csv"
+
+    headers = [
+        "Reward ID",
+        "Date (IST)",
+        "Employee",
+        "Username",
+        "Award Type",
+        "Stars",
+        "Points",
+        "Category",
+        "Title",
+        "Appreciation Message",
+        "Status",
+        "Awarded By",
+        "Revoked By",
+        "Revocation Reason",
+    ]
+    rows = [
+        [
+            r.pk,
+            r.created_at,
+            r.employee_name_snapshot,
+            r.employee_username_snapshot,
+            r.get_award_type_display(),
+            r.stars,
+            r.points,
+            r.get_category_display(),
+            r.title,
+            r.reason,
+            "Revoked" if r.is_revoked else "Active",
+            r.awarded_by_username_snapshot,
+            r.revoked_by_username_snapshot,
+            r.revocation_reason,
+        ]
+        for r in qs[:5000]
+    ]
+
+    safe_base = sanitize_filename("iqra_tcs_employee_stars_points")
     if export_format == "xlsx":
         content = render_xlsx_bytes(headers, rows)
         content_type = XLSX_CONTENT_TYPE

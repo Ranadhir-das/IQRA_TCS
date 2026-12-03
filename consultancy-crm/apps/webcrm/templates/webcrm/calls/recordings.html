@@ -207,19 +207,4 @@
     </div>
   {% endif %}
 </div>
-
-<script>
-  (function () {
-    var players = document.querySelectorAll('.crm-call-audio-player');
-    players.forEach(function (player) {
-      player.addEventListener('play', function () {
-        players.forEach(function (other) {
-          if (other !== player && !other.paused) {
-            other.pause();
-          }
-        });
-      });
-    });
-  })();
-</script>
 {% endblock %}

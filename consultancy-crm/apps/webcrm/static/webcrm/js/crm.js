@@ -410,4 +410,21 @@
         if (indicator) indicator.classList.remove("is-loading");
       });
   });
+
+  /* 7. Pause sibling CRM call recording audio players when one starts */
+  document.addEventListener(
+    "play",
+    function (event) {
+      var target = event.target;
+      if (!target || !target.classList || !target.classList.contains("crm-call-audio-player")) {
+        return;
+      }
+      document.querySelectorAll(".crm-call-audio-player").forEach(function (other) {
+        if (other !== target && !other.paused) {
+          other.pause();
+        }
+      });
+    },
+    true
+  );
 })();

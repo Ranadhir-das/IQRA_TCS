@@ -21,7 +21,14 @@ class Lead(models.Model):
     phone = models.CharField(max_length=32, db_index=True)
     alternate_phone = models.CharField(max_length=32, blank=True)
     email = models.EmailField(blank=True)
+    father_name = models.CharField(max_length=200, blank=True, default="")
+    mother_name = models.CharField(max_length=200, blank=True, default="")
+    gender = models.CharField(max_length=24, blank=True, default="")
+    school = models.CharField(max_length=250, blank=True, default="")
+    stream_12th = models.CharField(max_length=120, blank=True, default="")
+    subjects_12th = models.CharField(max_length=300, blank=True, default="")
     course_interest = models.CharField(max_length=200, blank=True)
+    address = models.TextField(blank=True, default="")
     enquiry_details = models.TextField(blank=True)
     status = models.CharField(
         max_length=20,

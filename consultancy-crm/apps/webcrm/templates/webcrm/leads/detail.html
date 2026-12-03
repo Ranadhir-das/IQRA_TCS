@@ -93,8 +93,36 @@
             <span class="crm-dossier-value">{{ lead.email|default:"—" }}</span>
           </div>
           <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Gender</span>
+            <span class="crm-dossier-value">{{ lead.gender|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Father's name</span>
+            <span class="crm-dossier-value">{{ lead.father_name|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Mother's name</span>
+            <span class="crm-dossier-value">{{ lead.mother_name|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">School</span>
+            <span class="crm-dossier-value">{{ lead.school|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Stream in 12th</span>
+            <span class="crm-dossier-value">{{ lead.stream_12th|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Subjects in 12th</span>
+            <span class="crm-dossier-value">{{ lead.subjects_12th|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item">
             <span class="crm-dossier-label">Course interest</span>
             <span class="crm-dossier-value">{{ lead.course_interest|default:"—" }}</span>
+          </div>
+          <div class="crm-dossier-item full-span">
+            <span class="crm-dossier-label">Address</span>
+            <span class="crm-dossier-value fw-normal text-secondary">{{ lead.address|default:"—" }}</span>
           </div>
           <div class="crm-dossier-item full-span">
             <span class="crm-dossier-label">Enquiry details (visible to assigned caller)</span>

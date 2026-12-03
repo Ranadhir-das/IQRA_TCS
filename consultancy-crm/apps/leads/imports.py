@@ -15,12 +15,63 @@ from rest_framework import serializers
 from apps.leads.models import Lead
 
 
+LEAD_IMPORT_TEMPLATE_HEADERS = [
+    "name",
+    "phone",
+    "alternate_phone",
+    "email",
+    "father_name",
+    "mother_name",
+    "gender",
+    "school",
+    "stream_12th",
+    "subjects_12th",
+    "course_interest",
+    "address",
+]
+
+GENDER_NORMALIZATION_MAP = {
+    "m": "Male",
+    "male": "Male",
+    "f": "Female",
+    "female": "Female",
+    "o": "Other",
+    "other": "Other",
+    "others": "Other",
+    "nonbinary": "Other",
+    "prefernottosay": "Prefer not to say",
+}
+
 HEADER_ALIASES = {
     "name": {"name", "studentname", "customername", "fullname", "student"},
     "phone": {"phone", "primaryphone", "phonenumber", "mobileno", "mobile", "contactnumber"},
     "alternate_phone": {"alternatephone", "altphone", "secondaryphone", "alternatemobile"},
     "email": {"email", "emailaddress"},
+    "father_name": {"fathername", "fathersname", "father", "guardianname", "parentname"},
+    "mother_name": {"mothername", "mothersname", "mother"},
+    "gender": {"gender", "sex"},
+    "school": {"school", "schoolname", "highschool", "12thschool", "twelfthschool", "institution"},
+    "stream_12th": {
+        "streamin12th",
+        "stream12th",
+        "12thstream",
+        "stream",
+        "class12stream",
+        "hsstream",
+        "twelfthstream",
+    },
+    "subjects_12th": {
+        "subjectsin12th",
+        "subjects12th",
+        "12thsubjects",
+        "subjects",
+        "subject",
+        "class12subjects",
+        "hssubjects",
+        "twelfthsubjects",
+    },
     "course_interest": {"course", "courseinterest", "enquirycourse", "program"},
+    "address": {"address", "fulladdress", "residentialaddress", "homeaddress", "location", "city"},
     "enquiry_details": {"enquiry", "enquirydetails", "message", "requirements"},
     "internal_notes": {"notes", "internalnotes", "adminnotes"},
 }
@@ -38,12 +89,32 @@ class ImportFileError(Exception):
     """Expected, fixed-message validation error for an uploaded file."""
 
 
+def normalize_gender_value(value: str) -> str:
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return ""
+    key = re.sub(r"[^a-z0-9]", "", cleaned.lower())
+    return GENDER_NORMALIZATION_MAP.get(key, cleaned)
+
+
 class LeadImportRowSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=200, trim_whitespace=True)
     phone = serializers.CharField(max_length=32, trim_whitespace=True)
     alternate_phone = serializers.CharField(max_length=32, allow_blank=True, required=False, trim_whitespace=True)
     email = serializers.EmailField(max_length=254, allow_blank=True, required=False, trim_whitespace=True)
+    father_name = serializers.CharField(max_length=200, allow_blank=True, required=False, trim_whitespace=True)
+    mother_name = serializers.CharField(max_length=200, allow_blank=True, required=False, trim_whitespace=True)
+    gender = serializers.CharField(max_length=24, allow_blank=True, required=False, trim_whitespace=True)
+    school = serializers.CharField(max_length=250, allow_blank=True, required=False, trim_whitespace=True)
+    stream_12th = serializers.CharField(max_length=120, allow_blank=True, required=False, trim_whitespace=True)
+    subjects_12th = serializers.CharField(max_length=300, allow_blank=True, required=False, trim_whitespace=True)
     course_interest = serializers.CharField(max_length=200, allow_blank=True, required=False, trim_whitespace=True)
+    address = serializers.CharField(
+        max_length=settings.LEAD_IMPORT_MAX_TEXT_LENGTH,
+        allow_blank=True,
+        required=False,
+        trim_whitespace=True,
+    )
     enquiry_details = serializers.CharField(
         max_length=settings.LEAD_IMPORT_MAX_TEXT_LENGTH,
         allow_blank=True,
@@ -61,6 +132,9 @@ class LeadImportRowSerializer(serializers.Serializer):
         if not value:
             raise serializers.ValidationError("This field is required.")
         return value
+
+    def validate_gender(self, value):
+        return normalize_gender_value(value)
 
 
 def normalize_phone(value):

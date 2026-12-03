@@ -754,7 +754,13 @@ def lead_list_view(request):
             | Q(phone__icontains=search_term)
             | Q(alternate_phone__icontains=search_term)
             | Q(email__icontains=search_term)
+            | Q(father_name__icontains=search_term)
+            | Q(mother_name__icontains=search_term)
+            | Q(school__icontains=search_term)
+            | Q(stream_12th__icontains=search_term)
+            | Q(subjects_12th__icontains=search_term)
             | Q(course_interest__icontains=search_term)
+            | Q(address__icontains=search_term)
         )
 
     qs = qs.order_by("-created_at", "-id")
@@ -789,7 +795,14 @@ def lead_create_view(request):
             "phone": request.POST.get("phone", ""),
             "alternate_phone": request.POST.get("alternate_phone", ""),
             "email": request.POST.get("email", ""),
+            "father_name": request.POST.get("father_name", ""),
+            "mother_name": request.POST.get("mother_name", ""),
+            "gender": request.POST.get("gender", ""),
+            "school": request.POST.get("school", ""),
+            "stream_12th": request.POST.get("stream_12th", ""),
+            "subjects_12th": request.POST.get("subjects_12th", ""),
             "course_interest": request.POST.get("course_interest", ""),
+            "address": request.POST.get("address", ""),
             "enquiry_details": request.POST.get("enquiry_details", ""),
             "status": request.POST.get("status") or Lead.Status.NEW,
             "internal_notes": request.POST.get("internal_notes", ""),
@@ -885,7 +898,14 @@ def lead_edit_view(request, pk: int):
             "phone": request.POST.get("phone", ""),
             "alternate_phone": request.POST.get("alternate_phone", ""),
             "email": request.POST.get("email", ""),
+            "father_name": request.POST.get("father_name", ""),
+            "mother_name": request.POST.get("mother_name", ""),
+            "gender": request.POST.get("gender", ""),
+            "school": request.POST.get("school", ""),
+            "stream_12th": request.POST.get("stream_12th", ""),
+            "subjects_12th": request.POST.get("subjects_12th", ""),
             "course_interest": request.POST.get("course_interest", ""),
+            "address": request.POST.get("address", ""),
             "enquiry_details": request.POST.get("enquiry_details", ""),
             "status": request.POST.get("status") or lead.status,
             "internal_notes": request.POST.get("internal_notes", ""),
@@ -916,7 +936,14 @@ def lead_edit_view(request, pk: int):
                 "phone": lead.phone,
                 "alternate_phone": lead.alternate_phone,
                 "email": lead.email,
+                "father_name": lead.father_name,
+                "mother_name": lead.mother_name,
+                "gender": lead.gender,
+                "school": lead.school,
+                "stream_12th": lead.stream_12th,
+                "subjects_12th": lead.subjects_12th,
                 "course_interest": lead.course_interest,
+                "address": lead.address,
                 "enquiry_details": lead.enquiry_details,
                 "status": lead.status,
                 "internal_notes": lead.internal_notes,
@@ -1110,6 +1137,36 @@ def lead_import_view(request):
             "form": form,
         },
     )
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def lead_import_template_view(request):
+    """GET /crm/leads/import/template/ — Download sample CSV template with all supported columns."""
+    from apps.leads.imports import LEAD_IMPORT_TEMPLATE_HEADERS
+
+    sample_rows = [
+        [
+            "Aarav Roy",
+            "9830011223",
+            "9830011224",
+            "aarav.roy@example.com",
+            "Rajesh Roy",
+            "Sunita Roy",
+            "Male",
+            "Delhi Public School",
+            "Science (PCB)",
+            "Physics, Chemistry, Biology, English",
+            "MBBS Abroad",
+            "12 Park Street, Kolkata, West Bengal 700016",
+        ]
+    ]
+    content = render_csv_bytes(LEAD_IMPORT_TEMPLATE_HEADERS, sample_rows)
+    response = HttpResponse(content, content_type=CSV_CONTENT_TYPE)
+    response["Content-Disposition"] = (
+        'attachment; filename="iqra_tcs_leads_import_template.csv"'
+    )
+    return response
 
 
 @crm_admin_required

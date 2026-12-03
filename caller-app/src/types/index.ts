@@ -98,7 +98,14 @@ export interface EmployeeLead {
   phone: string;
   alternate_phone: string;
   email: string;
+  father_name?: string;
+  mother_name?: string;
+  gender?: string;
+  school?: string;
+  stream_12th?: string;
+  subjects_12th?: string;
   course_interest: string;
+  address?: string;
   enquiry_details: string;
   status: LeadStatus;
   created_at: string;

@@ -19,6 +19,7 @@ urlpatterns = [
     path("leads/create/", views.lead_create_view, name="lead-create"),
     path("leads/bulk-assign/", views.lead_bulk_assign_view, name="lead-bulk-assign"),
     path("leads/import/", views.lead_import_view, name="lead-import"),
+    path("leads/import/template/", views.lead_import_template_view, name="lead-import-template"),
     path("leads/import/preview/", views.lead_import_preview_view, name="lead-import-preview"),
     path("leads/import/commit/", views.lead_import_commit_view, name="lead-import-commit"),
     path("leads/import/<int:pk>/cancel/", views.lead_import_cancel_view, name="lead-import-cancel"),

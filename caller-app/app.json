@@ -2,13 +2,14 @@
   "expo": {
     "name": "IQRA TCS",
     "slug": "iqra-tcs-caller-app",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "iqra-tcs",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "com.iqracentral.tcs.caller",
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

@@ -82,11 +82,74 @@
           {% endif %}
         </div>
 
-        <div class="col-md-6 mb-3">
+        <div class="col-md-3 mb-3">
+          <label for="id_gender" class="form-label">Gender</label>
+          {{ form.gender }}
+          {% if form.gender.errors %}
+            <div class="text-danger small mt-1">{{ form.gender.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-3 mb-3">
           <label for="id_course_interest" class="form-label">Course interest</label>
           {{ form.course_interest }}
           {% if form.course_interest.errors %}
             <div class="text-danger small mt-1">{{ form.course_interest.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-6 mb-3">
+          <label for="id_father_name" class="form-label">Father's name</label>
+          {{ form.father_name }}
+          {% if form.father_name.errors %}
+            <div class="text-danger small mt-1">{{ form.father_name.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-6 mb-3">
+          <label for="id_mother_name" class="form-label">Mother's name</label>
+          {{ form.mother_name }}
+          {% if form.mother_name.errors %}
+            <div class="text-danger small mt-1">{{ form.mother_name.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-4 mb-3">
+          <label for="id_school" class="form-label">School</label>
+          {{ form.school }}
+          {% if form.school.errors %}
+            <div class="text-danger small mt-1">{{ form.school.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-4 mb-3">
+          <label for="id_stream_12th" class="form-label">Stream in 12th</label>
+          {{ form.stream_12th }}
+          <datalist id="stream-12th-options">
+            <option value="Science (PCB)">
+            <option value="Science (PCM)">
+            <option value="Science (PCMB)">
+            <option value="Commerce">
+            <option value="Arts / Humanities">
+          </datalist>
+          {% if form.stream_12th.errors %}
+            <div class="text-danger small mt-1">{{ form.stream_12th.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-md-4 mb-3">
+          <label for="id_subjects_12th" class="form-label">Subjects in 12th</label>
+          {{ form.subjects_12th }}
+          {% if form.subjects_12th.errors %}
+            <div class="text-danger small mt-1">{{ form.subjects_12th.errors|join:", " }}</div>
+          {% endif %}
+        </div>
+
+        <div class="col-12 mb-3">
+          <label for="id_address" class="form-label">Address</label>
+          {{ form.address }}
+          {% if form.address.errors %}
+            <div class="text-danger small mt-1">{{ form.address.errors|join:", " }}</div>
           {% endif %}
         </div>
 

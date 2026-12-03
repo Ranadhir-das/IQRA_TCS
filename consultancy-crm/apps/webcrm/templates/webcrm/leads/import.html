@@ -17,6 +17,12 @@
       Upload a CSV or XLSX spreadsheet to validate rows and preview duplicate handling before committing to the database
     </div>
   </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:lead-import-template' %}" class="btn btn-outline-primary">
+      {% include "webcrm/partials/icon.html" with name="download" size="16" %}
+      <span>Download CSV template</span>
+    </a>
+  </div>
 </div>
 
 <!-- Step 1: Upload & Preview Form -->
@@ -73,8 +79,11 @@
       </div>
       <div class="form-hint mt-3">
         Supported column headers: <code>name</code> (required), <code>phone</code> (required),
-        <code>alternate_phone</code>, <code>email</code>, <code>course_interest</code>,
-        <code>enquiry_details</code>, <code>internal_notes</code>.
+        <code>alternate_phone</code>, <code>email</code>, <code>father_name</code> (Father's Name),
+        <code>mother_name</code> (Mother's Name), <code>gender</code>, <code>school</code>,
+        <code>stream_12th</code> (Stream in 12th), <code>subjects_12th</code> (Subjects in 12th),
+        <code>course_interest</code>, <code>address</code>
+        <span class="text-muted">(also accepts optional <code>enquiry_details</code>, <code>internal_notes</code>)</span>.
       </div>
     </form>
   </div>

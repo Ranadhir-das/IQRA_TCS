@@ -82,10 +82,72 @@ class LeadForm(forms.Form):
         required=False,
         widget=forms.EmailInput(attrs={"class": "form-control"}),
     )
+    father_name = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "Father's full name"}
+        ),
+    )
+    mother_name = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "Mother's full name"}
+        ),
+    )
+    gender = forms.ChoiceField(
+        choices=[
+            ("", "— Select gender —"),
+            ("Male", "Male"),
+            ("Female", "Female"),
+            ("Other", "Other"),
+        ],
+        required=False,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    school = forms.CharField(
+        max_length=250,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "School / Higher Secondary institution"}
+        ),
+    )
+    stream_12th = forms.CharField(
+        max_length=120,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "list": "stream-12th-options",
+                "placeholder": "e.g. Science (PCB), Science (PCM), Commerce, Arts",
+            }
+        ),
+    )
+    subjects_12th = forms.CharField(
+        max_length=300,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "e.g. Physics, Chemistry, Biology, English",
+            }
+        ),
+    )
     course_interest = forms.CharField(
         max_length=200,
         required=False,
         widget=forms.TextInput(attrs={"class": "form-control"}),
+    )
+    address = forms.CharField(
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 2,
+                "placeholder": "Full residential address, city, state, PIN",
+            }
+        ),
     )
     enquiry_details = forms.CharField(
         required=False,
@@ -129,6 +191,12 @@ class LeadForm(forms.Form):
 
     def __init__(self, *args, is_edit: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
+        initial_gender = (self.initial.get("gender") or "").strip()
+        if initial_gender and initial_gender not in {v for v, _ in self.fields["gender"].choices}:
+            self.fields["gender"].choices = [
+                *self.fields["gender"].choices,
+                (initial_gender, initial_gender),
+            ]
         if is_edit:
             self.fields.pop("assigned_to", None)
             self.fields.pop("assignment_reason", None)

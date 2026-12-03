@@ -582,7 +582,7 @@ export default function LeadDetailsScreen() {
 
             {/* Contact & Course Information */}
             <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Contact & Course Details</Text>
+              <Text style={styles.sectionTitle}>Student Profile &amp; Academic Details</Text>
               <DetailField
                 label="Primary Phone"
                 value={lead.phone}
@@ -599,8 +599,43 @@ export default function LeadDetailsScreen() {
                 colors={colors}
               />
               <DetailField
+                label="Father's Name"
+                value={lead.father_name || 'Not provided'}
+                colors={colors}
+              />
+              <DetailField
+                label="Mother's Name"
+                value={lead.mother_name || 'Not provided'}
+                colors={colors}
+              />
+              <DetailField
+                label="Gender"
+                value={lead.gender || 'Not specified'}
+                colors={colors}
+              />
+              <DetailField
+                label="School"
+                value={lead.school || 'Not provided'}
+                colors={colors}
+              />
+              <DetailField
+                label="Stream in 12th"
+                value={lead.stream_12th || 'Not specified'}
+                colors={colors}
+              />
+              <DetailField
+                label="Subjects in 12th"
+                value={lead.subjects_12th || 'Not specified'}
+                colors={colors}
+              />
+              <DetailField
                 label="Course / Service Interest"
                 value={lead.course_interest || 'Not specified'}
+                colors={colors}
+              />
+              <DetailField
+                label="Address"
+                value={lead.address || 'Not provided'}
                 colors={colors}
                 isLast
               />

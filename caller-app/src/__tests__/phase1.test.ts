@@ -571,7 +571,14 @@ describe('Phase 1 — Assigned Leads Service & Sanitization', () => {
       phone: '+919811223344',
       alternate_phone: '',
       email: 'fatima@example.com',
+      father_name: 'Tariq Noor',
+      mother_name: 'Salma Noor',
+      gender: 'Female',
+      school: 'Modern High School',
+      stream_12th: 'Science (PCB)',
+      subjects_12th: 'Physics, Chemistry, Biology',
       course_interest: 'B.Sc Nursing',
+      address: 'Park Circus, Kolkata',
       enquiry_details: 'Wants hostel details',
       status: 'INTERESTED',
       internal_notes: 'SECRET ADMIN NOTE SHOULD NEVER BE INCLUDED',
@@ -582,6 +589,13 @@ describe('Phase 1 — Assigned Leads Service & Sanitization', () => {
 
     assert.equal(sanitized.id, 42);
     assert.equal(sanitized.name, 'Fatima Noor');
+    assert.equal(sanitized.father_name, 'Tariq Noor');
+    assert.equal(sanitized.mother_name, 'Salma Noor');
+    assert.equal(sanitized.gender, 'Female');
+    assert.equal(sanitized.school, 'Modern High School');
+    assert.equal(sanitized.stream_12th, 'Science (PCB)');
+    assert.equal(sanitized.subjects_12th, 'Physics, Chemistry, Biology');
+    assert.equal(sanitized.address, 'Park Circus, Kolkata');
     assert.equal(sanitized.status, 'INTERESTED');
     assert.equal('internal_notes' in sanitized, false);
     assert.equal('assigned_to' in sanitized, false);

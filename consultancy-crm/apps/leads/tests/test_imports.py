@@ -481,6 +481,84 @@ class LeadImportTests(TestCase):
         response = self.client.post(COMMIT_URL, {"staged_import_id": 1, "commit_token": "x"}, format="json")
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
+    def test_batch_upload_supports_all_extended_student_columns_and_webcrm_form(self):
+        # Human-readable headers (including curly apostrophe in Mother’s Name)
+        csv_body = (
+            "name,phone,alternate_phone,email,Father's Name,Mother’s Name,Gender,"
+            "School,Stream in 12th,Subjects in 12th,course_interest,address\n"
+            "Aarav Roy,9830011223,9830011224,aarav@example.com,Rajesh Roy,Sunita Roy,m,"
+            "Delhi Public School,Science (PCB),\"Physics, Chemistry, Biology\",MBBS Abroad,"
+            "\"12 Park Street, Kolkata\"\n"
+            "Sana Khan,9830011225,,,Imran Khan,Farida Khan,female,"
+            "Loreto House,Commerce,\"Accountancy, Economics\",BBA,Salt Lake Sector 5\n"
+        )
+        preview_res = self.preview(content=csv_body)
+        self.assertEqual(preview_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(preview_res.json()["summary"]["importable"], 2)
+
+        commit_res = self.commit(self.admin, preview_res)
+        self.assertEqual(commit_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(commit_res.json()["created"], 2)
+
+        aarav = Lead.objects.get(phone="9830011223")
+        self.assertEqual(aarav.father_name, "Rajesh Roy")
+        self.assertEqual(aarav.mother_name, "Sunita Roy")
+        self.assertEqual(aarav.gender, "Male")
+        self.assertEqual(aarav.school, "Delhi Public School")
+        self.assertEqual(aarav.stream_12th, "Science (PCB)")
+        self.assertEqual(aarav.subjects_12th, "Physics, Chemistry, Biology")
+        self.assertEqual(aarav.course_interest, "MBBS Abroad")
+        self.assertEqual(aarav.address, "12 Park Street, Kolkata")
+
+        sana = Lead.objects.get(phone="9830011225")
+        self.assertEqual(sana.gender, "Female")
+        self.assertEqual(sana.stream_12th, "Commerce")
+
+        # Verify Web CRM Add Lead form + Detail + CSV template download
+        from django.test import Client
+        from django.urls import reverse
+
+        web_client = Client()
+        web_client.force_login(self.admin)
+
+        tpl_res = web_client.get(reverse("webcrm:lead-import-template"))
+        self.assertEqual(tpl_res.status_code, 200)
+        self.assertIn(b"father_name,mother_name,gender,school,stream_12th,subjects_12th,course_interest,address", tpl_res.content)
+
+        create_res = web_client.post(
+            reverse("webcrm:lead-create"),
+            {
+                "name": "Diya Sen",
+                "phone": "9830099887",
+                "alternate_phone": "9830099888",
+                "email": "diya@example.com",
+                "father_name": "Subrata Sen",
+                "mother_name": "Mita Sen",
+                "gender": "Female",
+                "school": "South Point High School",
+                "stream_12th": "Science (PCM)",
+                "subjects_12th": "Physics, Chemistry, Maths, CS",
+                "course_interest": "B.Tech CSE",
+                "address": "Ballygunge, Kolkata",
+                "status": Lead.Status.NEW,
+            },
+        )
+        self.assertEqual(create_res.status_code, 302)
+        diya = Lead.objects.get(phone="9830099887")
+        self.assertEqual(diya.father_name, "Subrata Sen")
+        self.assertEqual(diya.mother_name, "Mita Sen")
+        self.assertEqual(diya.gender, "Female")
+        self.assertEqual(diya.school, "South Point High School")
+        self.assertEqual(diya.stream_12th, "Science (PCM)")
+        self.assertEqual(diya.subjects_12th, "Physics, Chemistry, Maths, CS")
+        self.assertEqual(diya.address, "Ballygunge, Kolkata")
+
+        detail_res = web_client.get(reverse("webcrm:lead-detail", args=[diya.pk]))
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertContains(detail_res, "Subrata Sen")
+        self.assertContains(detail_res, "South Point High School")
+        self.assertContains(detail_res, "Ballygunge, Kolkata")
+
 
 class DurableImportClaimTests(TransactionTestCase):
     def setUp(self):

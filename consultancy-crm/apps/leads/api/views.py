@@ -124,7 +124,13 @@ class LeadListCreateView(generics.ListCreateAPIView):
                 | Q(phone__icontains=search_term)
                 | Q(alternate_phone__icontains=search_term)
                 | Q(email__icontains=search_term)
+                | Q(father_name__icontains=search_term)
+                | Q(mother_name__icontains=search_term)
+                | Q(school__icontains=search_term)
+                | Q(stream_12th__icontains=search_term)
+                | Q(subjects_12th__icontains=search_term)
                 | Q(course_interest__icontains=search_term)
+                | Q(address__icontains=search_term)
             )
 
         return queryset.select_related("assigned_to", "created_by").order_by(

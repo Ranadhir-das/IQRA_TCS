@@ -2,7 +2,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
-from apps.calls.models import Call, CallOutcome, OUTCOME_CODE_VALIDATOR
+from apps.calls.models import Call, CallOutcome, CallRecording, OUTCOME_CODE_VALIDATOR
 
 
 class ExplicitOffsetDateTimeField(serializers.DateTimeField):
@@ -79,6 +79,7 @@ class CallSubmissionResponseSerializer(serializers.ModelSerializer):
 class CallHistorySerializer(serializers.ModelSerializer):
     lead_id = serializers.IntegerField(read_only=True)
     lead_name = serializers.CharField(source="lead.name", read_only=True)
+    has_recording = serializers.SerializerMethodField()
 
     class Meta:
         model = Call
@@ -94,9 +95,16 @@ class CallHistorySerializer(serializers.ModelSerializer):
             "ended_at",
             "duration_seconds",
             "employee_notes",
+            "has_recording",
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_has_recording(self, obj: Call) -> bool:
+        try:
+            return obj.recording is not None
+        except CallRecording.DoesNotExist:
+            return False
 
 
 class AdminCallHistorySerializer(CallHistorySerializer):
@@ -116,9 +124,57 @@ class AdminCallHistorySerializer(CallHistorySerializer):
             "ended_at",
             "duration_seconds",
             "employee_notes",
+            "has_recording",
             "created_at",
         ]
         read_only_fields = fields
+
+
+class CallRecordingUploadSerializer(serializers.Serializer):
+    recording = serializers.FileField()
+    duration_seconds = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=0,
+        max_value=86400,
+    )
+    source_type = serializers.ChoiceField(
+        choices=CallRecording.SourceType.choices,
+        required=False,
+        default=CallRecording.SourceType.OEM_AUTO_SYNC,
+    )
+    original_filename = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=255,
+    )
+
+
+class CallRecordingResponseSerializer(serializers.ModelSerializer):
+    call_id = serializers.IntegerField(read_only=True)
+    has_recording = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CallRecording
+        fields = [
+            "call_id",
+            "has_recording",
+            "original_filename",
+            "original_format",
+            "content_type",
+            "source_type",
+            "duration_seconds",
+            "uploaded_file_size",
+            "file_size",
+            "source_sha256",
+            "sha256",
+            "transcoded",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_has_recording(self, obj: CallRecording) -> bool:
+        return True
 
 
 class CallHistoryFilterSerializer(serializers.Serializer):

@@ -168,6 +168,12 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+CALL_RECORDINGS_ROOT = Path(
+    env.str("CALL_RECORDINGS_ROOT", default=str(BASE_DIR / "private_call_recordings"))
+)
+CALL_RECORDING_MAX_FILE_SIZE = env.int(
+    "CALL_RECORDING_MAX_FILE_SIZE", default=30 * 1024 * 1024
+)
 APP_RELEASE_USE_X_ACCEL_REDIRECT = env.bool(
     "APP_RELEASE_USE_X_ACCEL_REDIRECT", default=False
 )
@@ -357,6 +363,11 @@ LOGGING = {
             "propagate": False,
         },
         "apps.webcrm": {
+            "handlers": ["console"],
+            "level": env("DJANGO_LOG_LEVEL"),
+            "propagate": False,
+        },
+        "apps.calls": {
             "handlers": ["console"],
             "level": env("DJANGO_LOG_LEVEL"),
             "propagate": False,

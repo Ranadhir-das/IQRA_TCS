@@ -27,6 +27,10 @@ import {
   fetchMyRecognitionSummary,
   formatPointsCount,
 } from '../../services/recognition.ts';
+import {
+  getRecordingSyncSnapshot,
+  type RecordingSyncSnapshot,
+} from '../../services/recordingSyncEngine.ts';
 import type {
   EmployeeAdmissionsSummary,
   EmployeeRecognitionSummary,
@@ -103,21 +107,25 @@ export default function EmployeeAccountScreen() {
     useState<EmployeeAdmissionsSummary | null>(null);
   const [recognitionSummary, setRecognitionSummary] =
     useState<EmployeeRecognitionSummary | null>(null);
+  const [recordingSnapshot, setRecordingSnapshot] =
+    useState<RecordingSyncSnapshot | null>(null);
 
   const loadPeerStatus = useCallback(async () => {
     try {
-      const [peerData, admData, recogData] = await Promise.all([
+      const [peerData, admData, recogData, recSnap] = await Promise.all([
         fetchPeerAppreciationStatus().catch(() => null),
         fetchMyAdmissionsSummary().catch(() => null),
         fetchMyRecognitionSummary().catch(() => null),
+        user?.id ? getRecordingSyncSnapshot(user.id).catch(() => null) : Promise.resolve(null),
       ]);
       if (peerData) setPeerStatus(peerData);
       if (admData) setAdmissionSummary(admData);
       if (recogData) setRecognitionSummary(recogData);
+      if (recSnap) setRecordingSnapshot(recSnap);
     } catch {
       // Ignore silent load errors on Account tab
     }
-  }, []);
+  }, [user?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -552,6 +560,34 @@ export default function EmployeeAccountScreen() {
                 trackColor={{ false: colors.border, true: colors.primary }}
               />
             </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Call Recording Sync Settings"
+              onPress={() => router.push('/recording-sync')}
+              style={({ pressed }) => [
+                styles.actionRowButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.flexOne}>
+                <Text style={styles.preferenceTitle}>
+                  Call Recording Sync &amp; Storage
+                </Text>
+                <Text style={styles.preferenceSubtext}>
+                  {recordingSnapshot
+                    ? recordingSnapshot.pendingCleanupUris.length > 0
+                      ? `${recordingSnapshot.pendingCleanupUris.length} synced file(s) ready to free from phone storage`
+                      : recordingSnapshot.folderGranted && recordingSnapshot.folderWritable
+                        ? 'Auto-sync & silent post-sync cleanup active'
+                        : recordingSnapshot.audioPermissionGranted
+                          ? 'Outgoing call recording auto-sync active'
+                          : 'Tap to enable outgoing call recording sync'
+                    : 'Auto-sync outgoing CRM call audio & free phone storage'}
+                </Text>
+              </View>
+              <Text style={styles.chevronText}>›</Text>
+            </Pressable>
 
             <Pressable
               accessibilityRole="button"

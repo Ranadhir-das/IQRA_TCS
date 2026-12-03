@@ -35,6 +35,7 @@ env/
 *.log
 db.sqlite3
 media/
+private_call_recordings/
 staticfiles/
 .coverage
 htmlcov/

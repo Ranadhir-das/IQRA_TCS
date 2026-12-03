@@ -39,6 +39,8 @@ urlpatterns = [
     # Calls & Outcomes
     path("calls/", views.call_list_view, name="call-list"),
     path("calls/<int:pk>/", views.call_detail_view, name="call-detail"),
+    path("calls/<int:pk>/recording/", views.call_recording_stream_view, name="call-recording-stream"),
+    path("recordings/", views.recording_list_view, name="recording-list"),
     path("call-outcomes/", views.call_outcome_list_view, name="call-outcome-list"),
     path("call-outcomes/<int:pk>/update/", views.call_outcome_update_view, name="call-outcome-update"),
 

@@ -174,6 +174,7 @@ export interface CallSubmissionResponse {
   ended_at: string;
   duration_seconds: number;
   employee_notes: string;
+  has_recording?: boolean;
   created_at: string;
 }
 
@@ -193,6 +194,7 @@ export interface CallHistoryItem {
   ended_at: string;
   duration_seconds: number;
   employee_notes: string;
+  has_recording?: boolean;
   created_at: string;
 }
 
@@ -584,4 +586,66 @@ export interface RecognitionListQueryParams {
   search?: string;
   page?: number;
   page_size?: number;
+}
+
+// ─── Phase 8: Outgoing Call Recording Sync & Post-Sync Device Cleanup ───────
+
+export type RecordingSourceType = 'OEM_AUTO_SYNC' | 'MANUAL_ATTACH';
+
+export interface CallRecordingUploadResponse {
+  call_id: number;
+  has_recording: boolean;
+  original_filename: string;
+  original_format: string;
+  content_type: string;
+  source_type: RecordingSourceType;
+  duration_seconds: number | null;
+  uploaded_file_size: number;
+  file_size: number;
+  source_sha256: string;
+  sha256: string;
+  transcoded: boolean;
+  created_at: string;
+}
+
+export type RecordingSyncJobStatus =
+  | 'pending'
+  | 'uploading'
+  | 'uploaded'
+  | 'failed'
+  | 'unmatched';
+
+export type DeviceCleanupState =
+  | 'pending'
+  | 'deleted'
+  | 'requires_confirmation'
+  | 'skipped';
+
+export interface RecordingSyncJob {
+  callId: number;
+  leadId: number;
+  leadName: string;
+  leadPhone: string;
+  startedAtIso: string;
+  endedAtIso: string;
+  durationSeconds: number;
+  status: RecordingSyncJobStatus;
+  attempts: number;
+  matchedFileName?: string | null;
+  matchedSourceUri?: string | null;
+  matchedSourceKind?: 'mediastore' | 'saf' | 'manual' | null;
+  matchedFileSize?: number | null;
+  deviceCleanupState: DeviceCleanupState;
+  lastError?: string | null;
+  createdAtIso: string;
+  updatedAtIso: string;
+  uploadedAtIso?: string | null;
+}
+
+export interface RecordingSyncConfig {
+  autoSyncEnabled: boolean;
+  deleteAfterSync: boolean;
+  folderUri: string | null;
+  folderName: string | null;
+  folderWritable: boolean;
 }

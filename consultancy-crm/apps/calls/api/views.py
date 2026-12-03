@@ -1,13 +1,20 @@
+from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.calls.models import Call, CallOutcome
+from apps.calls.audio_utils import (
+    AudioValidationError,
+    sanitize_original_filename,
+    validate_and_process_recording,
+)
+from apps.calls.models import Call, CallOutcome, CallRecording
 from apps.leads.api.serializers import LeadPagination
 
 from apps.calls.services import submit_call
@@ -24,6 +31,8 @@ from .serializers import (
     CallOutcomeCreateSerializer,
     CallOutcomeSerializer,
     CallOutcomeUpdateSerializer,
+    CallRecordingResponseSerializer,
+    CallRecordingUploadSerializer,
     CallSubmissionResponseSerializer,
     CallSubmissionSerializer,
 )
@@ -102,7 +111,7 @@ class CallSubmissionView(generics.ListAPIView):
         if "started_at_to" in filters:
             queryset = queryset.filter(started_at__lte=filters["started_at_to"])
 
-        return queryset.select_related("lead").order_by("-started_at", "-id")
+        return queryset.select_related("lead", "recording").order_by("-started_at", "-id")
 
     def post(self, request):
         serializer = CallSubmissionSerializer(data=request.data)
@@ -132,7 +141,7 @@ class CallHistoryDetailView(generics.RetrieveAPIView):
         queryset = Call.objects.all()
         if not self.request.user.is_admin:
             queryset = queryset.filter(caller=self.request.user)
-        return queryset.select_related("lead")
+        return queryset.select_related("lead", "recording")
 
 
 class CallOutcomeListView(generics.ListAPIView):
@@ -194,3 +203,135 @@ class CallOutcomeDetailView(APIView):
                 )
 
         return Response(CallOutcomeSerializer(outcome).data)
+
+
+class CallRecordingView(APIView):
+    """Upload and check recording sync status for a logged outgoing CRM call.
+
+    - POST /api/v1/calls/<pk>/recording/: Active employee uploads the audio file
+      for their own outgoing call. Strictly verifies format, magic bytes, size,
+      and SHA-256 digest. Exact duplicate uploads (matching source_sha256 +
+      uploaded_file_size) return HTTP 200 idempotently so the mobile client can
+      safely confirm receipt and remove the local file from phone storage.
+    - GET /api/v1/calls/<pk>/recording/: Returns lightweight recording metadata
+      (never exposes raw storage paths or public URLs).
+    """
+
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get_permissions(self):
+        permission_classes = (
+            [IsAuthenticated, IsActiveCallHistoryUser]
+            if self.request.method in {"GET", "HEAD"}
+            else [IsAuthenticated, IsCallSubmitter]
+        )
+        return [permission() for permission in permission_classes]
+
+    def get(self, request, pk: int):
+        qs = Call.objects.select_related("recording")
+        if not request.user.is_admin:
+            qs = qs.filter(caller=request.user)
+        call = get_object_or_404(qs, pk=pk)
+
+        try:
+            recording = call.recording
+        except CallRecording.DoesNotExist:
+            return Response(
+                {
+                    "call_id": call.pk,
+                    "has_recording": False,
+                }
+            )
+        return Response(CallRecordingResponseSerializer(recording).data)
+
+    def post(self, request, pk: int):
+        # Strictly restrict uploads to the owning active employee (return 404 for others).
+        call_check = get_object_or_404(
+            Call.objects.only("id", "caller_id"),
+            pk=pk,
+            caller=request.user,
+        )
+
+        serializer = CallRecordingUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        uploaded_file = serializer.validated_data["recording"]
+        raw_filename = (
+            serializer.validated_data.get("original_filename")
+            or getattr(uploaded_file, "name", "")
+            or "recording.m4a"
+        )
+        safe_filename = sanitize_original_filename(raw_filename)
+        source_type = serializer.validated_data.get(
+            "source_type", CallRecording.SourceType.OEM_AUTO_SYNC
+        )
+        client_duration = serializer.validated_data.get("duration_seconds")
+
+        try:
+            processed = validate_and_process_recording(uploaded_file, safe_filename)
+        except AudioValidationError as exc:
+            raise ValidationError({"recording": str(exc)}) from None
+
+        resolved_duration = (
+            processed.probed_duration_seconds
+            if processed.probed_duration_seconds is not None
+            else client_duration
+        )
+
+        saved_storage_name: str | None = None
+        try:
+            with transaction.atomic():
+                call = get_object_or_404(
+                    Call.objects.select_for_update(of=("self",)),
+                    pk=call_check.pk,
+                    caller=request.user,
+                )
+                existing = CallRecording.objects.filter(call=call).first()
+                if existing is not None:
+                    if (
+                        existing.source_sha256 == processed.source_sha256
+                        and existing.uploaded_file_size == processed.uploaded_file_size
+                    ):
+                        return Response(
+                            CallRecordingResponseSerializer(existing).data,
+                            status=status.HTTP_200_OK,
+                        )
+                    return Response(
+                        {"detail": "A different recording is already attached to this call."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+
+                recording = CallRecording(
+                    call=call,
+                    original_filename=safe_filename,
+                    original_format=processed.original_format,
+                    content_type=processed.content_type,
+                    source_type=source_type,
+                    duration_seconds=resolved_duration,
+                    uploaded_file_size=processed.uploaded_file_size,
+                    file_size=processed.file_size,
+                    source_sha256=processed.source_sha256,
+                    sha256=processed.sha256,
+                    transcoded=processed.transcoded,
+                    uploaded_by=request.user,
+                )
+                storage_filename = f"call_{call.pk}{processed.extension}"
+                recording.audio_file.save(
+                    storage_filename,
+                    ContentFile(processed.data),
+                    save=False,
+                )
+                saved_storage_name = recording.audio_file.name
+                recording.save()
+        except Exception:
+            if saved_storage_name:
+                try:
+                    CallRecording._meta.get_field("audio_file").storage.delete(saved_storage_name)
+                except Exception:
+                    pass
+            raise
+
+        return Response(
+            CallRecordingResponseSerializer(recording).data,
+            status=status.HTTP_201_CREATED,
+        )

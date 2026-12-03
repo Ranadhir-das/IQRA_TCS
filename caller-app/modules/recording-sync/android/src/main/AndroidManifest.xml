@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Android 13+ scoped audio read permission to detect OEM call recordings for outgoing CRM calls -->
+  <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+  <!-- Android 10-12 fallback audio read permission (strictly capped at API 32) -->
+  <uses-permission
+    android:name="android.permission.READ_EXTERNAL_STORAGE"
+    android:maxSdkVersion="32" />
+</manifest>

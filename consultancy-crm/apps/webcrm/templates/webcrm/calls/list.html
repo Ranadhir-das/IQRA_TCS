@@ -12,6 +12,10 @@
     </div>
   </div>
   <div class="crm-page-actions">
+    <a href="{% url 'webcrm:recording-list' %}" class="btn btn-outline-primary">
+      {% include "webcrm/partials/icon.html" with name="headphones" size="16" %}
+      <span>Call recordings</span>
+    </a>
     <a href="{% url 'webcrm:call-outcome-list' %}" class="btn btn-outline-secondary">
       {% include "webcrm/partials/icon.html" with name="sliders" size="16" %}
       <span>Configure call outcomes</span>
@@ -48,6 +52,14 @@
               {{ outcome.code }} — {{ outcome.label }}
             </option>
           {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="call-recording" class="form-label">Recording</label>
+        <select id="call-recording" name="has_recording" class="form-select">
+          <option value="">All calls</option>
+          <option value="yes" {% if filters.has_recording == 'yes' %}selected{% endif %}>With recording</option>
+          <option value="no" {% if filters.has_recording == 'no' %}selected{% endif %}>No recording</option>
         </select>
       </div>
       <div class="col-md-2">
@@ -88,6 +100,7 @@
             <th>Caller snapshot</th>
             <th>Outcome snapshot</th>
             <th class="text-end">Duration</th>
+            <th>Audio</th>
             <th>Employee notes</th>
             <th class="text-end">Record</th>
           </tr>
@@ -109,6 +122,18 @@
                 <div class="font-monospace text-muted mt-1">{{ call.outcome_code_snapshot }}</div>
               </td>
               <td class="text-end font-monospace">{{ call.duration_seconds }}s</td>
+              <td>
+                {% if call.recording %}
+                  <a href="{% url 'webcrm:call-detail' call.id %}#call-recording-player"
+                     class="badge bg-success text-decoration-none"
+                     title="Listen to call recording">
+                    {% include "webcrm/partials/icon.html" with name="headphones" size="12" %}
+                    <span>Listen</span>
+                  </a>
+                {% else %}
+                  <span class="small text-muted">—</span>
+                {% endif %}
+              </td>
               <td class="small text-secondary">{{ call.employee_notes|truncatechars:64|default:"—" }}</td>
               <td class="text-end">
                 <a href="{% url 'webcrm:call-detail' call.id %}" class="btn btn-sm btn-outline-secondary">Inspect</a>
@@ -116,7 +141,7 @@
             </tr>
           {% empty %}
             <tr>
-              <td colspan="7">
+              <td colspan="8">
                 {% include "webcrm/partials/empty_state.html" with icon="phone-call" title="No calls match the selected filters" description="Try adjusting the employee, outcome, or date range filters." %}
               </td>
             </tr>
@@ -134,7 +159,7 @@
       <ul class="pagination">
         {% if page_obj.has_previous %}
           <li class="page-item">
-            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;employee_id={{ filters.employee_id|default:'' }}&amp;outcome_code={{ filters.outcome_code|urlencode }}&amp;date_from={{ filters.date_from|urlencode }}&amp;date_to={{ filters.date_to|urlencode }}">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;employee_id={{ filters.employee_id|default:'' }}&amp;outcome_code={{ filters.outcome_code|urlencode }}&amp;has_recording={{ filters.has_recording|urlencode }}&amp;date_from={{ filters.date_from|urlencode }}&amp;date_to={{ filters.date_to|urlencode }}">
               {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
               <span>Previous</span>
             </a>
@@ -145,7 +170,7 @@
         </li>
         {% if page_obj.has_next %}
           <li class="page-item">
-            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;employee_id={{ filters.employee_id|default:'' }}&amp;outcome_code={{ filters.outcome_code|urlencode }}&amp;date_from={{ filters.date_from|urlencode }}&amp;date_to={{ filters.date_to|urlencode }}">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;employee_id={{ filters.employee_id|default:'' }}&amp;outcome_code={{ filters.outcome_code|urlencode }}&amp;has_recording={{ filters.has_recording|urlencode }}&amp;date_from={{ filters.date_from|urlencode }}&amp;date_to={{ filters.date_to|urlencode }}">
               <span>Next</span>
               {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
             </a>

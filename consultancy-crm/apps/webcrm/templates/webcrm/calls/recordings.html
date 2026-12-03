@@ -1,0 +1,225 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Call Recordings — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Call Recordings{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <h1 class="crm-page-title">Call recordings</h1>
+    <div class="crm-page-subtitle">
+      Private server-stored outgoing call recordings synced from caller devices — listen or download directly
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:call-list' %}" class="btn btn-outline-secondary">
+      {% include "webcrm/partials/icon.html" with name="phone-call" size="16" %}
+      <span>All call history</span>
+    </a>
+  </div>
+</div>
+
+<!-- Summary KPIs -->
+<div class="row mb-4">
+  <div class="col-md-3 col-6 mb-2">
+    <div class="card h-100">
+      <div class="card-body">
+        <div class="small text-muted">Matching recordings</div>
+        <div class="h3 mb-0 mt-1 tabular-nums">{{ summary.total_count }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3 col-6 mb-2">
+    <div class="card h-100">
+      <div class="card-body">
+        <div class="small text-muted">Synced today (IST)</div>
+        <div class="h3 mb-0 mt-1 tabular-nums">{{ summary.today_count }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3 col-6 mb-2">
+    <div class="card h-100">
+      <div class="card-body">
+        <div class="small text-muted">Total audio duration</div>
+        <div class="h3 mb-0 mt-1 tabular-nums">{{ summary.duration_label }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-3 col-6 mb-2">
+    <div class="card h-100">
+      <div class="card-body">
+        <div class="small text-muted">Server storage used</div>
+        <div class="h3 mb-0 mt-1 tabular-nums">{{ summary.storage_label }}</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="{% url 'webcrm:recording-list' %}" class="row align-items-end">
+      <div class="col-md-3">
+        <label for="rec-search" class="form-label">Search</label>
+        <input type="text" id="rec-search" name="search" class="form-control"
+               placeholder="Lead, phone, caller, filename" value="{{ filters.search }}">
+      </div>
+      <div class="col-md-3">
+        <label for="rec-emp" class="form-label">Caller</label>
+        <select id="rec-emp" name="employee_id" class="form-select">
+          <option value="">All callers</option>
+          {% for emp in employees %}
+            <option value="{{ emp.id }}" {% if filters.employee_id == emp.id %}selected{% endif %}>
+              {{ emp.username }} ({{ emp.get_full_name|default:emp.username }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="rec-outcome" class="form-label">Outcome</label>
+        <select id="rec-outcome" name="outcome_code" class="form-select">
+          <option value="">All outcomes</option>
+          {% for outcome in outcomes %}
+            <option value="{{ outcome.code }}" {% if filters.outcome_code == outcome.code %}selected{% endif %}>
+              {{ outcome.code }} — {{ outcome.label }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="rec-from" class="form-label">Date from (IST)</label>
+        <input type="date" id="rec-from" name="date_from" class="form-control" value="{{ filters.date_from }}">
+      </div>
+      <div class="col-md-2">
+        <label for="rec-to" class="form-label">Date to (IST)</label>
+        <input type="date" id="rec-to" name="date_to" class="form-control" value="{{ filters.date_to }}">
+      </div>
+      <div class="col-12 mt-2 d-flex justify-content-end gap-2">
+        <button type="submit" class="btn btn-primary btn-sm">
+          {% include "webcrm/partials/icon.html" with name="filter" size="14" %}
+          <span>Filter recordings</span>
+        </button>
+        <a href="{% url 'webcrm:recording-list' %}" class="btn btn-outline-secondary btn-sm">Clear</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Recordings Table -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">
+      <span>Synced call audio</span>
+      <span class="crm-mono-tag">{{ page_obj.paginator.count }} total</span>
+    </div>
+    <span class="card-header-sub">Private authenticated streaming</span>
+  </div>
+  <div class="card-body-flush">
+    <div class="table-responsive">
+      <table class="table align-middle">
+        <thead>
+          <tr>
+            <th>Call time (IST)</th>
+            <th>Student lead</th>
+            <th>Caller &amp; Outcome</th>
+            <th style="min-width: 280px;">Audio player</th>
+            <th class="text-end">Details</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rec in page_obj.object_list %}
+            <tr>
+              <td class="font-monospace text-muted">
+                <div>{{ rec.call.started_at|date:"Y-m-d H:i" }}</div>
+                <div class="small">Call #{{ rec.call_id }}</div>
+              </td>
+              <td>
+                <a href="{% url 'webcrm:lead-detail' rec.call.lead_id %}" class="fw-medium">{{ rec.call.lead.name }}</a>
+                <div class="font-monospace text-muted small">{{ rec.call.lead.phone }}</div>
+              </td>
+              <td>
+                <div class="fw-medium">{{ rec.call.caller_name_snapshot }}</div>
+                <span class="badge bg-info mt-1"><span class="badge-dot"></span>{{ rec.call.outcome_label_snapshot }}</span>
+              </td>
+              <td>
+                <audio controls preload="none" class="crm-call-audio-player" style="width: 100%; height: 36px;">
+                  <source src="{% url 'webcrm:call-recording-stream' rec.call_id %}" type="{{ rec.content_type }}">
+                  Audio playback not supported.
+                </audio>
+              </td>
+              <td class="text-end font-monospace small">
+                <div>{{ rec.duration_label }}</div>
+                <div class="text-muted">{{ rec.size_label }} &middot; {{ rec.original_format|upper|default:"M4A" }}</div>
+              </td>
+              <td class="text-end">
+                <div class="d-inline-flex gap-1">
+                  <a href="{% url 'webcrm:call-recording-stream' rec.call_id %}?download=1"
+                     class="btn btn-sm btn-outline-secondary"
+                     title="Download recording">
+                    {% include "webcrm/partials/icon.html" with name="download" size="14" %}
+                  </a>
+                  <a href="{% url 'webcrm:call-detail' rec.call_id %}"
+                     class="btn btn-sm btn-outline-primary">
+                    Inspect
+                  </a>
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="6">
+                {% include "webcrm/partials/empty_state.html" with icon="headphones" title="No call recordings synced yet" description="Outgoing call recordings synced from the IQRA TCS caller app will appear here for playback." %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_obj.paginator.num_pages > 1 %}
+    <div class="crm-pagination-bar">
+      <span class="small text-muted tabular-nums">
+        Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} recordings
+      </span>
+      <ul class="pagination">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;employee_id={{ filters.employee_id|default:'' }}&amp;outcome_code={{ filters.outcome_code|urlencode }}&amp;date_from={{ filters.date_from|urlencode }}&amp;date_to={{ filters.date_to|urlencode }}">
+              {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
+              <span>Previous</span>
+            </a>
+          </li>
+        {% endif %}
+        <li class="page-item active">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;employee_id={{ filters.employee_id|default:'' }}&amp;outcome_code={{ filters.outcome_code|urlencode }}&amp;date_from={{ filters.date_from|urlencode }}&amp;date_to={{ filters.date_to|urlencode }}">
+              <span>Next</span>
+              {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
+            </a>
+          </li>
+        {% endif %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+
+<script>
+  (function () {
+    var players = document.querySelectorAll('.crm-call-audio-player');
+    players.forEach(function (player) {
+      player.addEventListener('play', function () {
+        players.forEach(function (other) {
+          if (other !== player && !other.paused) {
+            other.pause();
+          }
+        });
+      });
+    });
+  })();
+</script>
+{% endblock %}

@@ -6,6 +6,8 @@ from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import F, Q
 
+from .recording_storage import call_recording_storage, recording_upload_to
+
 
 OUTCOME_CODE_VALIDATOR = RegexValidator(
     regex=r"\A[A-Z][A-Z0-9_]{0,49}\Z",
@@ -141,3 +143,76 @@ class Call(models.Model):
 
     def __str__(self):
         return f"Call {self.pk} for lead {self.lead_id}"
+
+
+class CallRecording(models.Model):
+    """Private server-side audio recording attached to an outgoing CRM call."""
+
+    class SourceType(models.TextChoices):
+        OEM_AUTO_SYNC = "OEM_AUTO_SYNC", "Auto-synced from device"
+        MANUAL_ATTACH = "MANUAL_ATTACH", "Manually attached"
+
+    call = models.OneToOneField(
+        Call,
+        on_delete=models.PROTECT,
+        related_name="recording",
+    )
+    audio_file = models.FileField(
+        storage=call_recording_storage,
+        upload_to=recording_upload_to,
+        max_length=500,
+    )
+    original_filename = models.CharField(max_length=255, blank=True, default="")
+    original_format = models.CharField(max_length=16, blank=True, default="")
+    content_type = models.CharField(max_length=64, default="audio/mp4")
+    source_type = models.CharField(
+        max_length=20,
+        choices=SourceType.choices,
+        default=SourceType.OEM_AUTO_SYNC,
+    )
+    duration_seconds = models.PositiveIntegerField(null=True, blank=True)
+    uploaded_file_size = models.PositiveBigIntegerField()
+    file_size = models.PositiveBigIntegerField()
+    source_sha256 = models.CharField(
+        max_length=64,
+        validators=[SHA256_VALIDATOR],
+    )
+    sha256 = models.CharField(
+        max_length=64,
+        validators=[SHA256_VALIDATOR],
+    )
+    transcoded = models.BooleanField(default=False)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="uploaded_call_recordings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(uploaded_file_size__gt=0),
+                name="call_rec_uploaded_size_pos",
+            ),
+            models.CheckConstraint(
+                condition=Q(file_size__gt=0),
+                name="call_rec_file_size_pos",
+            ),
+            models.CheckConstraint(
+                condition=Q(source_sha256__regex=r"^[0-9a-f]{64}$"),
+                name="call_rec_source_sha256_hex",
+            ),
+            models.CheckConstraint(
+                condition=Q(sha256__regex=r"^[0-9a-f]{64}$"),
+                name="call_rec_sha256_hex",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["created_at"], name="call_rec_created_idx"),
+            models.Index(fields=["uploaded_by", "created_at"], name="call_rec_uploader_idx"),
+        ]
+
+    def __str__(self):
+        return f"Recording for Call #{self.call_id}"

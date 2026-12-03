@@ -6,7 +6,7 @@ import {
 } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { AppUpdateModal } from '../components/AppUpdateModal.tsx';
 import { PeerAppreciationModal } from '../components/PeerAppreciationModal.tsx';
@@ -14,6 +14,7 @@ import { APP_NAME, APP_SUBTITLE } from '../constants/config.ts';
 import { AppThemeProvider, useAppTheme } from '../context/AppThemeContext.tsx';
 import { AuthProvider, useAuth } from '../context/AuthContext.tsx';
 import { AutoDialerProvider } from '../context/AutoDialerContext.tsx';
+import { runOutgoingRecordingSyncPass } from '../services/recordingSyncEngine.ts';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -43,6 +44,22 @@ function AuthRouteGuard() {
       router.replace('/(tabs)');
     }
   }, [status, user, pathname]);
+
+  return null;
+}
+
+function RecordingSyncLifecycleTrigger({ userId }: { userId: number }) {
+  useEffect(() => {
+    void runOutgoingRecordingSyncPass(userId).catch(() => {});
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void runOutgoingRecordingSyncPass(userId).catch(() => {});
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [userId]);
 
   return null;
 }
@@ -105,8 +122,12 @@ function RootNavigator() {
           <Stack.Screen name="peer-appreciation" />
           <Stack.Screen name="admissions" />
           <Stack.Screen name="recognition" />
+          <Stack.Screen name="recording-sync" />
         </Stack.Protected>
       </Stack>
+      {isEmployeeAuthenticated && user?.id ? (
+        <RecordingSyncLifecycleTrigger userId={user.id} />
+      ) : null}
       {isEmployeeAuthenticated ? <PeerAppreciationModal /> : null}
       {isEmployeeAuthenticated ? <AppUpdateModal /> : null}
     </>

@@ -14,6 +14,7 @@ import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { KeyboardAwareContainer } from '../components/KeyboardAwareContainer.tsx';
 import type { AppColors } from '../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../context/AppThemeContext.tsx';
+import { useAuth } from '../context/AuthContext.tsx';
 import { useAutoDialer } from '../context/AutoDialerContext.tsx';
 import { ApiError } from '../services/api.ts';
 import { calculateDetectedCallDurationAndTimestamps } from '../services/autoDialer.ts';
@@ -24,6 +25,7 @@ import {
   fetchActiveCallOutcomes,
   submitCallOutcome,
 } from '../services/calls.ts';
+import { enqueueOutgoingCallForRecordingSync } from '../services/recordingSyncEngine.ts';
 import type { CallOutcome, CallSubmissionResponse } from '../types/index.ts';
 import { formatDateTime, formatDurationSeconds } from '../utils/format.ts';
 import {
@@ -45,6 +47,7 @@ const DURATION_PRESETS: { label: string; seconds: number }[] = [
 export default function LogCallScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
+  const { user } = useAuth();
   const {
     session: dialerSession,
     saveDraftProgress,
@@ -395,6 +398,19 @@ export default function LogCallScreen() {
 
         await completeCallForDraft(leadId, eventIdToUse);
 
+        if (user?.id) {
+          void enqueueOutgoingCallForRecordingSync({
+            userId: user.id,
+            callId: result.call.id,
+            leadId,
+            leadName,
+            leadPhone,
+            startedAtIso: result.call.started_at,
+            endedAtIso: result.call.ended_at,
+            durationSeconds: result.call.duration_seconds,
+          }).catch(() => {});
+        }
+
         setSubmittedCall({
           call: result.call,
           created: result.created,
@@ -422,6 +438,19 @@ export default function LogCallScreen() {
             leadId,
             preferredDraftUuid || result.call.client_event_id
           );
+        }
+
+        if (user?.id) {
+          void enqueueOutgoingCallForRecordingSync({
+            userId: user.id,
+            callId: result.call.id,
+            leadId,
+            leadName,
+            leadPhone,
+            startedAtIso: result.call.started_at,
+            endedAtIso: result.call.ended_at,
+            durationSeconds: result.call.duration_seconds,
+          }).catch(() => {});
         }
 
         setSubmittedCall({

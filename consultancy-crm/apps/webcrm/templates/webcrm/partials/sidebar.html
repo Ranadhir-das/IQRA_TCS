@@ -102,6 +102,14 @@
           </a>
         </li>
         <li class="crm-nav-item">
+          <a href="{% url 'webcrm:recording-list' %}"
+             class="crm-nav-link {% if active_nav == 'recordings' %}active{% endif %}"
+             title="Call Recordings">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="headphones" %}</span>
+            <span class="crm-nav-label">Call Recordings</span>
+          </a>
+        </li>
+        <li class="crm-nav-item">
           <a href="{% url 'webcrm:call-outcome-list' %}"
              class="crm-nav-link {% if active_nav == 'outcomes' %}active{% endif %}"
              title="Call Outcomes">

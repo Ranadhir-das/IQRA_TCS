@@ -12,10 +12,11 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from rest_framework.exceptions import (
     APIException,
@@ -35,7 +36,8 @@ from apps.calls.api.serializers import (
     CallOutcomeCreateSerializer,
     CallOutcomeUpdateSerializer,
 )
-from apps.calls.models import Call, CallOutcome
+from apps.calls.models import Call, CallOutcome, CallRecording
+from apps.calls.recordings import build_recording_stream_response
 from apps.followups.models import FollowUp, FollowUpEvent
 from apps.followups.services import (
     FollowUpConflict,
@@ -1654,11 +1656,35 @@ def employee_reset_password_view(request, pk: int):
 
 # ─── 5. Call History & Call Outcomes Views ────────────────────────────────────
 
+def _format_audio_size(num_bytes: int | None) -> str:
+    size = int(num_bytes or 0)
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    if size < 1024 * 1024 * 1024:
+        return f"{size / (1024 * 1024):.2f} MB"
+    return f"{size / (1024 * 1024 * 1024):.2f} GB"
+
+
+def _format_audio_duration(total_seconds: int | None) -> str:
+    seconds = int(total_seconds or 0)
+    if seconds <= 0:
+        return "0s"
+    hours, rem = divmod(seconds, 3600)
+    mins, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours}h {mins}m"
+    if mins > 0:
+        return f"{mins}m {secs}s"
+    return f"{secs}s"
+
+
 @crm_admin_required
 @require_GET_or_HEAD
 def call_list_view(request):
     """GET /crm/calls/ — Read-only organization-wide call history using immutable snapshots."""
-    qs = Call.objects.select_related("lead")
+    qs = Call.objects.select_related("lead", "recording")
 
     employee_id_raw = (request.GET.get("employee_id") or "").strip()
     selected_employee_id = None
@@ -1675,6 +1701,14 @@ def call_list_view(request):
     outcome_code = (request.GET.get("outcome_code") or "").strip()
     if outcome_code:
         qs = qs.filter(outcome_code_snapshot=outcome_code)
+
+    recording_filter = (request.GET.get("has_recording") or "").strip().lower()
+    if recording_filter == "yes":
+        qs = qs.filter(recording__isnull=False)
+    elif recording_filter == "no":
+        qs = qs.filter(recording__isnull=True)
+    else:
+        recording_filter = ""
 
     date_from_raw = (request.GET.get("date_from") or "").strip()
     date_to_raw = (request.GET.get("date_to") or "").strip()
@@ -1722,6 +1756,7 @@ def call_list_view(request):
                 "employee_id": selected_employee_id,
                 "lead_id": selected_lead_id,
                 "outcome_code": outcome_code,
+                "has_recording": recording_filter,
                 "date_from": date_from_raw,
                 "date_to": date_to_raw,
                 "search": search_term,
@@ -1734,7 +1769,15 @@ def call_list_view(request):
 @require_GET_or_HEAD
 def call_detail_view(request, pk: int):
     """GET /crm/calls/<pk>/ — Read-only detail for a single historical call record."""
-    call = get_object_or_404(Call.objects.select_related("lead", "outcome"), pk=pk)
+    call = get_object_or_404(
+        Call.objects.select_related("lead", "outcome", "recording"),
+        pk=pk,
+    )
+    try:
+        recording = call.recording
+    except CallRecording.DoesNotExist:
+        recording = None
+
     follow_ups = list(
         FollowUp.objects.filter(call=call)
         .select_related("lead", "owner")
@@ -1746,7 +1789,125 @@ def call_detail_view(request, pk: int):
         {
             "active_nav": "calls",
             "call": call,
+            "recording": recording,
+            "recording_size_label": _format_audio_size(recording.file_size) if recording else "",
+            "recording_duration_label": (
+                _format_audio_duration(recording.duration_seconds)
+                if (recording and recording.duration_seconds is not None)
+                else _format_audio_duration(call.duration_seconds)
+            ),
             "follow_ups": follow_ups,
+        },
+    )
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def call_recording_stream_view(request, pk: int):
+    """GET /crm/calls/<pk>/recording/ — Authenticated Admin audio stream / download."""
+    recording = get_object_or_404(
+        CallRecording.objects.select_related("call"),
+        call_id=pk,
+    )
+    download = (request.GET.get("download") or "").strip().lower() in {"1", "true", "yes"}
+    return build_recording_stream_response(recording, request=request, download=download)
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def recording_list_view(request):
+    """GET /crm/recordings/ — Dedicated Admin Call Recordings player & library."""
+    qs = CallRecording.objects.select_related("call", "call__lead", "uploaded_by")
+
+    employee_id_raw = (request.GET.get("employee_id") or "").strip()
+    selected_employee_id = None
+    if employee_id_raw.isdigit() and int(employee_id_raw) >= 1:
+        selected_employee_id = int(employee_id_raw)
+        qs = qs.filter(call__caller_id=selected_employee_id)
+
+    outcome_code = (request.GET.get("outcome_code") or "").strip()
+    if outcome_code:
+        qs = qs.filter(call__outcome_code_snapshot=outcome_code)
+
+    date_from_raw = (request.GET.get("date_from") or "").strip()
+    date_to_raw = (request.GET.get("date_to") or "").strip()
+    if date_from_raw or date_to_raw:
+        date_ser = DashboardFilterSerializer(
+            data={
+                k: v
+                for k, v in (("date_from", date_from_raw), ("date_to", date_to_raw))
+                if v
+            }
+        )
+        if date_ser.is_valid():
+            period = resolve_kolkata_period(
+                date_from=date_ser.validated_data.get("date_from"),
+                date_to=date_ser.validated_data.get("date_to"),
+            )
+            qs = qs.filter(
+                call__started_at__gte=period["start_dt"],
+                call__started_at__lt=period["end_exclusive_dt"],
+            )
+
+    search_term = (request.GET.get("search") or "").strip()
+    if search_term:
+        qs = qs.filter(
+            Q(call__lead__name__icontains=search_term)
+            | Q(call__lead__phone__icontains=search_term)
+            | Q(call__caller_username_snapshot__icontains=search_term)
+            | Q(call__caller_name_snapshot__icontains=search_term)
+            | Q(original_filename__icontains=search_term)
+        )
+
+    today_ist = timezone.localdate()
+    today_period = resolve_kolkata_period(date_from=today_ist, date_to=today_ist)
+    today_count = CallRecording.objects.filter(
+        created_at__gte=today_period["start_dt"],
+        created_at__lt=today_period["end_exclusive_dt"],
+    ).count()
+
+    totals = qs.aggregate(
+        total_bytes=Sum("file_size"),
+        total_audio_seconds=Sum("duration_seconds"),
+        total_call_seconds=Sum("call__duration_seconds"),
+    )
+    total_duration_seconds = (
+        totals["total_audio_seconds"]
+        if totals["total_audio_seconds"] is not None
+        else (totals["total_call_seconds"] or 0)
+    )
+
+    qs = qs.order_by("-call__started_at", "-id")
+    page_obj = _paginate(request, qs, per_page=20)
+    for rec in page_obj.object_list:
+        rec.size_label = _format_audio_size(rec.file_size)
+        rec.duration_label = _format_audio_duration(
+            rec.duration_seconds
+            if rec.duration_seconds is not None
+            else rec.call.duration_seconds
+        )
+
+    return render(
+        request,
+        "webcrm/calls/recordings.html",
+        {
+            "active_nav": "recordings",
+            "page_obj": page_obj,
+            "employees": _all_employees(),
+            "outcomes": CallOutcome.objects.order_by("display_order", "label", "id"),
+            "summary": {
+                "total_count": page_obj.paginator.count,
+                "today_count": today_count,
+                "storage_label": _format_audio_size(totals["total_bytes"]),
+                "duration_label": _format_audio_duration(total_duration_seconds),
+            },
+            "filters": {
+                "employee_id": selected_employee_id,
+                "outcome_code": outcome_code,
+                "date_from": date_from_raw,
+                "date_to": date_to_raw,
+                "search": search_term,
+            },
         },
     )
 

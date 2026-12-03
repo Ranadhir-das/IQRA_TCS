@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -15,7 +16,9 @@ import { ErrorBanner } from '../../components/ErrorBanner.tsx';
 import { DEFAULT_LEADS_PAGE_SIZE } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
+import { useAuth } from '../../context/AuthContext.tsx';
 import { fetchActiveCallOutcomes, fetchMyCallHistory } from '../../services/calls.ts';
+import { attachManualRecordingToCall } from '../../services/recordingSyncEngine.ts';
 import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
 import type { CallHistoryItem, CallOutcome } from '../../types/index.ts';
 import {
@@ -28,8 +31,10 @@ import { useResponsiveLayout } from '../../utils/responsive.ts';
 export default function MyCallHistoryScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
+  const { user } = useAuth();
   const { horizontalPadding, contentMaxWidth, isCompact } =
     useResponsiveLayout();
+  const [attachingCallId, setAttachingCallId] = useState<number | null>(null);
 
   const [outcomes, setOutcomes] = useState<CallOutcome[]>([]);
   const [selectedOutcomeCode, setSelectedOutcomeCode] = useState<string>('ALL');
@@ -151,6 +156,32 @@ export default function MyCallHistoryScreen() {
     }, [loadPage, selectedOutcomeCode])
   );
 
+  const handleAttachRecording = async (item: CallHistoryItem) => {
+    if (!user?.id || attachingCallId !== null) return;
+    setAttachingCallId(item.id);
+    try {
+      const res = await attachManualRecordingToCall({
+        userId: user.id,
+        callId: item.id,
+        leadId: item.lead_id,
+        leadName: item.lead_name,
+        startedAtIso: item.started_at,
+        endedAtIso: item.ended_at,
+        durationSeconds: item.duration_seconds,
+      });
+      if (!res.cancelled) {
+        Alert.alert(res.uploaded ? 'Recording Synced' : 'Upload Failed', res.message);
+        if (res.uploaded) {
+          setCalls((prev) =>
+            prev.map((c) => (c.id === item.id ? { ...c, has_recording: true } : c))
+          );
+        }
+      }
+    } finally {
+      setAttachingCallId(null);
+    }
+  };
+
   const renderCallItem = ({ item }: { item: CallHistoryItem }) => (
     <View style={styles.card}>
       <Pressable
@@ -191,10 +222,17 @@ export default function MyCallHistoryScreen() {
           <Text style={styles.outcomeCodeSubtext}>
             Code: {item.outcome_code_snapshot}
           </Text>
-          <View style={styles.durationPill}>
-            <Text style={styles.durationPillText}>
-              Duration: {formatDurationSeconds(item.duration_seconds)}
-            </Text>
+          <View style={styles.metaBadgesRow}>
+            {item.has_recording ? (
+              <View style={styles.recordedPill}>
+                <Text style={styles.recordedPillText}>● Recorded</Text>
+              </View>
+            ) : null}
+            <View style={styles.durationPill}>
+              <Text style={styles.durationPillText}>
+                Duration: {formatDurationSeconds(item.duration_seconds)}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -225,6 +263,23 @@ export default function MyCallHistoryScreen() {
         >
           <Text style={styles.followUpQuickLinkText}>+ Follow-Up</Text>
         </Pressable>
+
+        {!item.has_recording ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Attach recording for ${item.lead_name}`}
+            disabled={attachingCallId !== null}
+            onPress={() => void handleAttachRecording(item)}
+            style={({ pressed }) => [
+              styles.followUpQuickLink,
+              pressed && styles.cardPressed,
+            ]}
+          >
+            <Text style={styles.attachAudioText}>
+              {attachingCallId === item.id ? 'Uploading…' : '+ Audio'}
+            </Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           accessibilityRole="button"
@@ -275,15 +330,25 @@ export default function MyCallHistoryScreen() {
                   : `${totalCount} ${totalCount === 1 ? 'call' : 'calls'} recorded`}
               </Text>
             </View>
-            {selectedOutcomeCode !== 'ALL' ? (
+            <View style={styles.headerActionsRow}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setSelectedOutcomeCode('ALL')}
+                accessibilityLabel="Open Call Recording Sync"
+                onPress={() => router.push('/recording-sync')}
                 style={styles.resetPill}
               >
-                <Text style={styles.resetPillText}>Show All</Text>
+                <Text style={styles.resetPillText}>Recordings</Text>
               </Pressable>
-            ) : null}
+              {selectedOutcomeCode !== 'ALL' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setSelectedOutcomeCode('ALL')}
+                  style={styles.resetPill}
+                >
+                  <Text style={styles.resetPillText}>Show All</Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
 
           {/* Compact Talk-Time & Volume Summary Strip */}
@@ -635,6 +700,32 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 8,
+    },
+    metaBadgesRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    recordedPill: {
+      backgroundColor: colors.successSoft,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    recordedPillText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.success,
+    },
+    headerActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    attachAudioText: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.primary,
     },
     durationPillText: {
       fontSize: 12,

@@ -25,8 +25,16 @@ import {
   formatInrAmount,
 } from '../../services/admissions.ts';
 import { openNativeDialer } from '../../services/dialer.ts';
+import {
+  fetchMyRecognitionSummary,
+  formatPointsCount,
+} from '../../services/recognition.ts';
 import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
-import type { EmployeeAdmissionsSummary, EmployeeLead } from '../../types/index.ts';
+import type {
+  EmployeeAdmissionsSummary,
+  EmployeeLead,
+  EmployeeRecognitionSummary,
+} from '../../types/index.ts';
 import { formatRelativeTime, getInitials } from '../../utils/format.ts';
 import { useResponsiveLayout } from '../../utils/responsive.ts';
 
@@ -57,8 +65,7 @@ export default function EmployeeHomeScreen() {
   const { colors, mode, toggleTheme } = useAppTheme();
   const { user, refreshProfile, signOut } = useAuth();
   const { session: dialerSession, progress: dialerProgress } = useAutoDialer();
-  const { horizontalPadding, contentMaxWidth, isCompact, twoColBasis } =
-    useResponsiveLayout();
+  const { horizontalPadding, contentMaxWidth, isCompact } = useResponsiveLayout();
 
   const [stats, setStats] = useState<DashboardStats>({
     greeting: getFallbackGreeting(),
@@ -79,6 +86,8 @@ export default function EmployeeHomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [admissionSummary, setAdmissionSummary] =
     useState<EmployeeAdmissionsSummary | null>(null);
+  const [recognitionSummary, setRecognitionSummary] =
+    useState<EmployeeRecognitionSummary | null>(null);
 
   const loadDashboard = useCallback(async (isPullRefresh = false) => {
     if (isPullRefresh) {
@@ -89,13 +98,17 @@ export default function EmployeeHomeScreen() {
     setError(null);
 
     try {
-      const [summary, admissionsData] = await Promise.all([
+      const [summary, admissionsData, recognitionData] = await Promise.all([
         fetchEmployeeWorkspaceSummary(),
         fetchMyAdmissionsSummary().catch(() => null),
+        fetchMyRecognitionSummary().catch(() => null),
       ]);
 
       if (admissionsData) {
         setAdmissionSummary(admissionsData);
+      }
+      if (recognitionData) {
+        setRecognitionSummary(recognitionData);
       }
 
       setStats({
@@ -186,6 +199,19 @@ export default function EmployeeHomeScreen() {
       : 0;
 
   const { newPct, contactedPct, interestedPct } = stats;
+  const totalAdmissionsCount = admissionSummary?.total_admissions ?? 0;
+  const totalWalletBalance = formatInrAmount(
+    admissionSummary?.total_caller_amount ?? '0.00'
+  );
+  const paidWalletBalance = formatInrAmount(
+    admissionSummary?.paid_caller_amount ?? '0.00'
+  );
+  const pendingWalletBalance = formatInrAmount(
+    admissionSummary?.pending_caller_amount ?? '0.00'
+  );
+  const totalStars = recognitionSummary?.total_stars ?? 0;
+  const totalPoints = recognitionSummary?.total_points ?? 0;
+  const badgeTier = recognitionSummary?.badge_tier || 'Member';
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
@@ -211,17 +237,25 @@ export default function EmployeeHomeScreen() {
         >
           <AppUpdateHomeBanner />
 
-          {/* Top Brand & Utility Bar */}
+          {/* Clean Top Bar */}
           <View style={styles.topBar}>
             <View style={styles.brandRow}>
-              <BrandLogo size={isCompact ? 38 : 44} accessibilityLabel="IQRA TCS logo" />
-              <View>
-                <Text style={styles.appBrandText}>{APP_NAME}</Text>
+              <BrandLogo
+                size={isCompact ? 36 : 40}
+                accessibilityLabel="IQRA TCS logo"
+              />
+              <View style={styles.brandTextCol}>
+                <Text style={styles.appBrandText} numberOfLines={1}>
+                  {APP_NAME}
+                </Text>
                 <Text
                   style={[
                     styles.greetingText,
                     isCompact && styles.greetingTextCompact,
                   ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
                 >
                   {stats.greeting}
                 </Text>
@@ -259,51 +293,113 @@ export default function EmployeeHomeScreen() {
             </View>
           </View>
 
-          {/* Employee Identity & Auto Dialer Command Card */}
-          <View style={styles.heroDeckCard}>
+          {/* Employee Profile, Wallet & Auto Dialer Hero Card */}
+          <View style={styles.heroCard}>
+            {/* Profile Identity Row (clean — no phone/email clutter) */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="View employee account details"
+              accessibilityLabel="Open employee account profile"
               onPress={() => router.push('/(tabs)/account')}
               style={({ pressed }) => [
-                styles.identityCardInner,
+                styles.profileHeaderPress,
                 pressed && styles.buttonPressed,
               ]}
             >
-              <View style={styles.identityHeader}>
-                <View style={styles.avatarWrapper}>
-                  <View style={styles.avatarCircle}>
-                    <Text style={styles.avatarText}>{initials}</Text>
-                  </View>
-                  <View style={styles.onlineStatusDot} />
+              <View style={styles.avatarWrapper}>
+                <View style={styles.avatarCircle}>
+                  <Text style={styles.avatarText}>{initials}</Text>
                 </View>
-
-                <View style={styles.identityTextCol}>
-                  <View style={styles.nameBadgeRow}>
-                    <Text style={styles.employeeName} numberOfLines={1}>
-                      {displayName}
-                    </Text>
-                    <View style={styles.roleBadge}>
-                      <Text style={styles.roleBadgeText}>
-                        {user?.role || 'EMPLOYEE'}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.employeeSubtext} numberOfLines={1}>
-                    @{user?.username}
-                    {user?.designation ? ` · ${user.designation}` : ''}
-                  </Text>
-                  {user?.email || user?.phone ? (
-                    <Text style={styles.employeeContactText} numberOfLines={1}>
-                      {[user?.phone, user?.email].filter(Boolean).join(' · ')}
-                    </Text>
-                  ) : null}
-                </View>
-                <Text style={styles.profileChevron}>›</Text>
+                <View style={styles.onlineStatusDot} />
               </View>
+
+              <View style={styles.identityTextCol}>
+                <View style={styles.nameBadgeRow}>
+                  <Text style={styles.employeeName} numberOfLines={1}>
+                    {displayName}
+                  </Text>
+                  <View style={styles.roleBadge}>
+                    <Text style={styles.roleBadgeText}>
+                      {user?.role || 'EMPLOYEE'}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.employeeSubtext} numberOfLines={1}>
+                  @{user?.username}
+                  {user?.designation ? ` · ${user.designation}` : ''}
+                </Text>
+              </View>
+
+              <Text style={styles.profileChevron}>›</Text>
             </Pressable>
 
-            {/* Integrated Auto Dialer Launch Deck */}
+            {/* Wallet & Recognition Summary Strip (replaces phone/email) */}
+            <View style={styles.walletStrip}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Admission Wallet"
+                onPress={() => router.push('/admissions')}
+                style={({ pressed }) => [
+                  styles.walletTile,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <View style={styles.walletTileTop}>
+                  <Text style={styles.walletTileEyebrow} numberOfLines={1}>
+                    ADMISSION WALLET
+                  </Text>
+                  <Text style={styles.walletTileArrow}>›</Text>
+                </View>
+                <View style={styles.walletValueRow}>
+                  <Text
+                    style={[styles.walletTileValue, { color: colors.primary }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                  >
+                    {totalWalletBalance}
+                  </Text>
+                </View>
+                <Text style={styles.walletTileSub} numberOfLines={1}>
+                  {totalAdmissionsCount}{' '}
+                  {totalAdmissionsCount === 1 ? 'Admission' : 'Admissions'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Stars and Points"
+                onPress={() => router.push('/recognition')}
+                style={({ pressed }) => [
+                  styles.walletTile,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <View style={styles.walletTileTop}>
+                  <Text style={styles.walletTileEyebrow} numberOfLines={1}>
+                    POINTS &amp; STARS
+                  </Text>
+                  <Text style={styles.walletTileArrow}>›</Text>
+                </View>
+                <View style={styles.walletValueRow}>
+                  <Text
+                    style={[styles.walletTileValue, styles.walletPointsValue, { color: colors.text }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                  >
+                    {formatPointsCount(totalPoints)}
+                  </Text>
+                  <View style={styles.starInlinePill}>
+                    <Text style={styles.starInlineText}>★ {totalStars}</Text>
+                  </View>
+                </View>
+                <Text style={styles.walletTileSub} numberOfLines={1}>
+                  {badgeTier}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Integrated Auto Dialer Launch Footer */}
             <View style={styles.dialerDeckStrip}>
               <View style={styles.dialerDeckMetaRow}>
                 <View style={styles.dialerDeckTitleGroup}>
@@ -317,17 +413,19 @@ export default function EmployeeHomeScreen() {
                       },
                     ]}
                   />
-                  <Text style={styles.dialerDeckTitle}>
+                  <Text style={styles.dialerDeckTitle} numberOfLines={1}>
                     {hasActiveOrPausedSession
                       ? `Auto Dialer ${dialerSession?.status === 'paused' ? 'Paused' : 'Active'}`
-                      : 'Semi-Automatic Auto Dialer'}
+                      : 'Auto Dialer'}
                   </Text>
                 </View>
-                <Text style={styles.dialerDeckCount}>
-                  {hasActiveOrPausedSession
-                    ? `${dialerProgress.completedCount}/${dialerProgress.totalQueued} Done`
-                    : `${stats.totalAssigned} Eligible`}
-                </Text>
+                <View style={styles.dialerCountPill}>
+                  <Text style={styles.dialerDeckCount} numberOfLines={1}>
+                    {hasActiveOrPausedSession
+                      ? `${dialerProgress.completedCount}/${dialerProgress.totalQueued} Done`
+                      : `${stats.totalAssigned} Eligible`}
+                  </Text>
+                </View>
               </View>
 
               {hasActiveOrPausedSession ? (
@@ -354,10 +452,10 @@ export default function EmployeeHomeScreen() {
                   pressed && styles.buttonPressed,
                 ]}
               >
-                <Text style={styles.autoDialerLaunchBtnText}>
+                <Text style={styles.autoDialerLaunchBtnText} numberOfLines={1}>
                   {hasActiveOrPausedSession
-                    ? `Resume Auto Dialer (${dialerProgress.remainingCount} Remaining)`
-                    : 'Start Semi-Automatic Auto Dialer'}
+                    ? `Resume Auto Dialer (${dialerProgress.remainingCount} Left)`
+                    : 'Start Auto Dialer'}
                 </Text>
               </Pressable>
             </View>
@@ -386,22 +484,22 @@ export default function EmployeeHomeScreen() {
             >
               <View style={styles.dialerBannerTextCol}>
                 <Text style={styles.dialerBannerEyebrowWarning}>
-                  INTERRUPTED CALL RECOVERY
+                  PENDING CALL LOG
                 </Text>
-                <Text style={styles.dialerBannerTitle}>
+                <Text style={styles.dialerBannerTitle} numberOfLines={1}>
                   Finish logging call for {dialerSession.activeAttemptDraft.leadName}
                 </Text>
-                <Text style={styles.dialerBannerSubtext}>
-                  {dialerSession.activeAttemptDraft.normalizedPhone} · Tap to resume and save outcome
+                <Text style={styles.dialerBannerSubtext} numberOfLines={1}>
+                  {dialerSession.activeAttemptDraft.normalizedPhone} · Tap to save outcome
                 </Text>
               </View>
               <Text style={styles.dialerBannerChevron}>›</Text>
             </Pressable>
           ) : null}
 
-          {/* Calling & Follow-Up Queue Priority Cards */}
+          {/* Today's Calling & Follow-Up Queue */}
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Calling & Follow-Up Queue</Text>
+            <Text style={styles.sectionTitle}>Calling &amp; Follow-Up Queue</Text>
             {loading && !refreshing ? (
               <ActivityIndicator size="small" color={colors.primary} />
             ) : null}
@@ -485,51 +583,81 @@ export default function EmployeeHomeScreen() {
             </Pressable>
           </View>
 
-          {/* Admissions & Caller Earnings Summary Card */}
+          {/* Responsive Admission Payments Breakdown Card */}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="View My Admissions and Credited Earnings"
+            accessibilityLabel="View My Admissions Payment Ledger"
             onPress={() => router.push('/admissions')}
             style={({ pressed }) => [
-              styles.admissionsQuickCard,
+              styles.paymentCard,
               pressed && styles.buttonPressed,
             ]}
           >
-            <View style={styles.admissionsQuickHeader}>
-              <View>
-                <Text style={styles.admissionsQuickEyebrow}>
-                  MY ADMISSIONS &amp; CREDITED AMOUNT
+            <View style={styles.paymentHeaderRow}>
+              <View style={styles.paymentTitleCol}>
+                <Text style={styles.paymentCardTitle} numberOfLines={1}>
+                  Admission Payments
                 </Text>
-                <Text style={styles.admissionsQuickTotal}>
-                  {formatInrAmount(admissionSummary?.total_caller_amount ?? '0.00')}
+                <Text style={styles.paymentCardSubtitle} numberOfLines={1}>
+                  {totalAdmissionsCount}{' '}
+                  {totalAdmissionsCount === 1
+                    ? 'confirmed admission'
+                    : 'confirmed admissions'}
                 </Text>
               </View>
-              <View style={styles.admissionsQuickRight}>
-                <View style={styles.admissionsCountBadge}>
-                  <Text style={styles.admissionsCountBadgeText}>
-                    {admissionSummary?.total_admissions ?? 0}{' '}
-                    {admissionSummary?.total_admissions === 1
-                      ? 'Admission'
-                      : 'Admissions'}
-                  </Text>
-                </View>
-                <Text style={styles.admissionsQuickLink}>View ledger ›</Text>
+              <View style={styles.paymentLedgerPill}>
+                <Text style={styles.paymentLedgerPillText}>Ledger ›</Text>
               </View>
             </View>
-            <View style={styles.admissionsQuickFooter}>
-              <Text style={styles.admissionsQuickPaid}>
-                Paid: {formatInrAmount(admissionSummary?.paid_caller_amount ?? '0.00')}
-              </Text>
-              <Text style={styles.admissionsQuickDot}>·</Text>
-              <Text style={styles.admissionsQuickPending}>
-                Pending: {formatInrAmount(admissionSummary?.pending_caller_amount ?? '0.00')}
-              </Text>
+
+            <View style={styles.paymentGrid}>
+              <View style={styles.paymentMetricTile}>
+                <Text style={styles.paymentMetricLabel} numberOfLines={1}>
+                  Credited
+                </Text>
+                <Text
+                  style={[styles.paymentMetricValue, { color: colors.primary }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  {totalWalletBalance}
+                </Text>
+              </View>
+
+              <View style={styles.paymentMetricTile}>
+                <Text style={styles.paymentMetricLabel} numberOfLines={1}>
+                  Paid ({admissionSummary?.paid_count ?? 0})
+                </Text>
+                <Text
+                  style={[styles.paymentMetricValue, { color: colors.success }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  {paidWalletBalance}
+                </Text>
+              </View>
+
+              <View style={styles.paymentMetricTile}>
+                <Text style={styles.paymentMetricLabel} numberOfLines={1}>
+                  Pending ({admissionSummary?.pending_count ?? 0})
+                </Text>
+                <Text
+                  style={[styles.paymentMetricValue, { color: colors.warning }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  {pendingWalletBalance}
+                </Text>
+              </View>
             </View>
           </Pressable>
 
-          {/* Assigned Leads Summary & Interactive Pipeline Distribution */}
+          {/* Assigned Leads Summary */}
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Assigned Leads Summary</Text>
+            <Text style={styles.sectionTitle}>Assigned Leads</Text>
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push('/(tabs)/leads')}
@@ -538,13 +666,12 @@ export default function EmployeeHomeScreen() {
             </Pressable>
           </View>
 
-          {/* Visual Lead Pipeline Breakdown Strip */}
           {stats.totalAssigned > 0 ? (
             <View style={styles.pipelineStripCard}>
               <View style={styles.pipelineHeaderRow}>
-                <Text style={styles.pipelineTitle}>Active Pipeline Distribution</Text>
+                <Text style={styles.pipelineTitle}>Pipeline Distribution</Text>
                 <Text style={styles.pipelineCountText}>
-                  {stats.totalAssigned} total leads
+                  {stats.totalAssigned} total
                 </Text>
               </View>
               <View style={styles.pipelineBarTrack}>
@@ -591,7 +718,7 @@ export default function EmployeeHomeScreen() {
                     ]}
                   />
                   <Text style={styles.pipelineLegendText}>
-                    New ({newPct}%)
+                    New {newPct}%
                   </Text>
                 </View>
                 <View style={styles.pipelineLegendItem}>
@@ -602,7 +729,7 @@ export default function EmployeeHomeScreen() {
                     ]}
                   />
                   <Text style={styles.pipelineLegendText}>
-                    Contacted ({contactedPct}%)
+                    Contacted {contactedPct}%
                   </Text>
                 </View>
                 <View style={styles.pipelineLegendItem}>
@@ -613,132 +740,117 @@ export default function EmployeeHomeScreen() {
                     ]}
                   />
                   <Text style={styles.pipelineLegendText}>
-                    Interested ({interestedPct}%)
+                    Interested {interestedPct}%
                   </Text>
                 </View>
               </View>
             </View>
           ) : null}
 
-          <View style={styles.statsGrid}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                router.push({ pathname: '/(tabs)/leads', params: { status: 'ALL' } })
-              }
-              style={({ pressed }) => [
-                styles.statCard,
-                { flexBasis: twoColBasis },
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <View style={styles.statCardHeader}>
-                <Text style={styles.statValue}>{stats.totalAssigned}</Text>
-                <Text style={styles.statCardArrow}>›</Text>
-              </View>
-              <Text style={styles.statLabel}>Total Assigned</Text>
-            </Pressable>
+          {/* Clean 2x2 Responsive Lead Summary Cards */}
+          <View style={styles.leadGridWrap}>
+            <View style={styles.leadGridRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  router.push({ pathname: '/(tabs)/leads', params: { status: 'ALL' } })
+                }
+                style={({ pressed }) => [
+                  styles.statCard,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <View style={styles.statCardHeader}>
+                  <Text style={styles.statValue}>{stats.totalAssigned}</Text>
+                  <Text style={styles.statCardArrow}>›</Text>
+                </View>
+                <Text style={styles.statLabel} numberOfLines={1}>
+                  Total Assigned
+                </Text>
+              </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                router.push({ pathname: '/(tabs)/leads', params: { status: 'NEW' } })
-              }
-              style={({ pressed }) => [
-                styles.statCard,
-                { flexBasis: twoColBasis },
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <View style={styles.statCardHeader}>
-                <Text style={[styles.statValue, { color: colors.primary }]}>
-                  {stats.newCount}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  router.push({ pathname: '/(tabs)/leads', params: { status: 'NEW' } })
+                }
+                style={({ pressed }) => [
+                  styles.statCard,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <View style={styles.statCardHeader}>
+                  <Text style={[styles.statValue, { color: colors.primary }]}>
+                    {stats.newCount}
+                  </Text>
+                  <Text style={[styles.statCardArrow, { color: colors.primary }]}>
+                    ›
+                  </Text>
+                </View>
+                <Text style={styles.statLabel} numberOfLines={1}>
+                  New Leads
                 </Text>
-                <Text style={[styles.statCardArrow, { color: colors.primary }]}>
-                  ›
-                </Text>
-              </View>
-              <Text style={styles.statLabel}>New Leads</Text>
-            </Pressable>
+              </Pressable>
+            </View>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                router.push({
-                  pathname: '/(tabs)/leads',
-                  params: { status: 'CONTACTED' },
-                })
-              }
-              style={({ pressed }) => [
-                styles.statCard,
-                { flexBasis: twoColBasis },
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <View style={styles.statCardHeader}>
-                <Text style={[styles.statValue, { color: colors.info }]}>
-                  {stats.contactedCount}
+            <View style={styles.leadGridRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  router.push({
+                    pathname: '/(tabs)/leads',
+                    params: { status: 'CONTACTED' },
+                  })
+                }
+                style={({ pressed }) => [
+                  styles.statCard,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <View style={styles.statCardHeader}>
+                  <Text style={[styles.statValue, { color: colors.info }]}>
+                    {stats.contactedCount}
+                  </Text>
+                  <Text style={[styles.statCardArrow, { color: colors.info }]}>
+                    ›
+                  </Text>
+                </View>
+                <Text style={styles.statLabel} numberOfLines={1}>
+                  Contacted
                 </Text>
-                <Text style={[styles.statCardArrow, { color: colors.info }]}>
-                  ›
-                </Text>
-              </View>
-              <Text style={styles.statLabel}>Contacted</Text>
-            </Pressable>
+              </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                router.push({
-                  pathname: '/(tabs)/leads',
-                  params: { status: 'INTERESTED' },
-                })
-              }
-              style={({ pressed }) => [
-                styles.statCard,
-                { flexBasis: twoColBasis },
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <View style={styles.statCardHeader}>
-                <Text style={[styles.statValue, { color: colors.success }]}>
-                  {stats.interestedCount}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  router.push({
+                    pathname: '/(tabs)/leads',
+                    params: { status: 'INTERESTED' },
+                  })
+                }
+                style={({ pressed }) => [
+                  styles.statCard,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <View style={styles.statCardHeader}>
+                  <Text style={[styles.statValue, { color: colors.success }]}>
+                    {stats.interestedCount}
+                  </Text>
+                  <Text style={[styles.statCardArrow, { color: colors.success }]}>
+                    ›
+                  </Text>
+                </View>
+                <Text style={styles.statLabel} numberOfLines={1}>
+                  Interested
                 </Text>
-                <Text style={[styles.statCardArrow, { color: colors.success }]}>
-                  ›
-                </Text>
-              </View>
-              <Text style={styles.statLabel}>Interested</Text>
-            </Pressable>
+              </Pressable>
+            </View>
           </View>
 
-          <View style={styles.quickActionRow}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push('/(tabs)/leads')}
-              style={({ pressed }) => [
-                styles.primaryActionBtn,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Text style={styles.primaryActionBtnText}>Assigned Leads</Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push('/(tabs)/follow-ups')}
-              style={({ pressed }) => [
-                styles.secondaryActionBtn,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Text style={styles.secondaryActionBtnText}>My Follow-Ups</Text>
-            </Pressable>
-          </View>
-
-          {/* Recent Assigned Leads Preview with Interactive Quick Actions */}
+          {/* Recently Updated Leads */}
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Recently Updated Leads</Text>
+            <Text style={styles.sectionTitle}>Recent Leads</Text>
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push('/(tabs)/leads')}
@@ -784,10 +896,12 @@ export default function EmployeeHomeScreen() {
                         </Text>
                       </View>
                       <View style={styles.leadHeaderTitleCol}>
-                        <Text style={styles.leadPreviewName} numberOfLines={2}>
+                        <Text style={styles.leadPreviewName} numberOfLines={1}>
                           {lead.name}
                         </Text>
-                        <Text style={styles.leadPreviewPhone}>{lead.phone}</Text>
+                        <Text style={styles.leadPreviewPhone} numberOfLines={1}>
+                          {lead.phone}
+                        </Text>
                       </View>
                       <LeadStatusBadge status={lead.status} compact />
                     </View>
@@ -804,7 +918,6 @@ export default function EmployeeHomeScreen() {
                     </View>
                   </Pressable>
 
-                  {/* Interactive Quick Action Strip */}
                   <View style={styles.leadQuickActionsRow}>
                     <Pressable
                       accessibilityRole="button"
@@ -873,7 +986,7 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.background,
     },
     scrollContent: {
-      paddingTop: 12,
+      paddingTop: 10,
       paddingBottom: 112,
     },
     responsiveContainer: {
@@ -884,35 +997,41 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 16,
-      gap: 8,
+      marginBottom: 14,
+      gap: 10,
     },
     brandRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
+      gap: 10,
       flex: 1,
+      minWidth: 0,
+    },
+    brandTextCol: {
+      flex: 1,
+      minWidth: 0,
     },
     appBrandText: {
-      fontSize: 11.5,
+      fontSize: 10.5,
       fontWeight: '800',
       letterSpacing: 1,
       color: colors.primary,
       textTransform: 'uppercase',
     },
     greetingText: {
-      fontSize: 22,
+      fontSize: 20,
       fontWeight: '800',
       color: colors.text,
       marginTop: 1,
     },
     greetingTextCompact: {
-      fontSize: 19,
+      fontSize: 18,
     },
     topActionsRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
+      flexShrink: 0,
     },
     themeToggleBtn: {
       width: 36,
@@ -929,76 +1048,73 @@ const createStyles = (colors: AppColors) =>
       color: colors.secondary,
     },
     logoutPill: {
-      paddingHorizontal: 13,
+      paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 999,
       backgroundColor: colors.dangerSoft,
     },
     logoutPillText: {
-      fontSize: 12.5,
+      fontSize: 12,
       fontWeight: '700',
       color: colors.danger,
     },
-    heroDeckCard: {
+    heroCard: {
       backgroundColor: colors.surface,
       borderRadius: 18,
       borderWidth: 1,
       borderColor: colors.border,
       marginBottom: 18,
       overflow: 'hidden',
-      elevation: 2,
-      shadowColor: colors.shadow,
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.05,
-      shadowRadius: 8,
     },
-    identityCardInner: {
-      padding: 16,
-    },
-    identityHeader: {
+    profileHeaderPress: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
+      paddingHorizontal: 16,
+      paddingTop: 15,
+      paddingBottom: 13,
     },
     avatarWrapper: {
       position: 'relative',
+      flexShrink: 0,
     },
     avatarCircle: {
-      width: 52,
-      height: 52,
-      borderRadius: 26,
+      width: 46,
+      height: 46,
+      borderRadius: 23,
       backgroundColor: colors.primaryDark,
       alignItems: 'center',
       justifyContent: 'center',
     },
     onlineStatusDot: {
       position: 'absolute',
-      bottom: 1,
-      right: 1,
-      width: 13,
-      height: 13,
-      borderRadius: 6.5,
+      bottom: 0,
+      right: 0,
+      width: 12,
+      height: 12,
+      borderRadius: 6,
       backgroundColor: colors.success,
       borderWidth: 2,
       borderColor: colors.surface,
     },
     avatarText: {
       color: '#FFFFFF',
-      fontSize: 18,
+      fontSize: 16.5,
       fontWeight: '800',
     },
     identityTextCol: {
       flex: 1,
+      minWidth: 0,
     },
     nameBadgeRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 7,
       flexWrap: 'wrap',
     },
     employeeName: {
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: 16.5,
+      fontWeight: '800',
       color: colors.text,
       flexShrink: 1,
     },
@@ -1009,30 +1125,100 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.accentSoft,
     },
     roleBadgeText: {
-      fontSize: 10.5,
+      fontSize: 10,
       fontWeight: '800',
       color: colors.primary,
+      letterSpacing: 0.3,
     },
     employeeSubtext: {
-      fontSize: 13,
-      color: colors.secondary,
-      marginTop: 2,
-    },
-    employeeContactText: {
-      fontSize: 12,
+      fontSize: 12.5,
       color: colors.muted,
       marginTop: 2,
+      fontWeight: '500',
     },
     profileChevron: {
-      fontSize: 22,
+      fontSize: 20,
       fontWeight: '600',
       color: colors.muted,
+      flexShrink: 0,
+    },
+    walletStrip: {
+      flexDirection: 'row',
+      gap: 10,
+      paddingHorizontal: 14,
+      paddingBottom: 14,
+    },
+    walletTile: {
+      flex: 1,
+      minWidth: 0,
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: 13,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    walletTileTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 4,
+    },
+    walletTileEyebrow: {
+      flex: 1,
+      minWidth: 0,
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.45,
+      color: colors.muted,
+    },
+    walletTileArrow: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.muted,
+      flexShrink: 0,
+    },
+    walletValueRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 5,
+      minHeight: 24,
+    },
+    walletTileValue: {
+      fontSize: 17.5,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    walletPointsValue: {
+      flexShrink: 1,
+      minWidth: 0,
+    },
+    starInlinePill: {
+      backgroundColor: colors.warningSoft,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 999,
+      flexShrink: 0,
+    },
+    starInlineText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.warning,
+      fontVariant: ['tabular-nums'],
+    },
+    walletTileSub: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: colors.secondary,
+      marginTop: 3,
     },
     dialerDeckStrip: {
       backgroundColor: colors.surfaceMuted,
-      borderTopWidth: 1,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.border,
-      padding: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
       gap: 10,
     },
     dialerDeckMetaRow: {
@@ -1046,19 +1232,31 @@ const createStyles = (colors: AppColors) =>
       alignItems: 'center',
       gap: 7,
       flex: 1,
+      minWidth: 0,
     },
     dialerLiveDot: {
       width: 8,
       height: 8,
       borderRadius: 4,
+      flexShrink: 0,
     },
     dialerDeckTitle: {
-      fontSize: 12.5,
+      fontSize: 13,
       fontWeight: '700',
-      color: colors.secondary,
+      color: colors.text,
+      flexShrink: 1,
+    },
+    dialerCountPill: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 999,
+      flexShrink: 0,
     },
     dialerDeckCount: {
-      fontSize: 12,
+      fontSize: 11.5,
       fontWeight: '700',
       color: colors.primary,
       fontVariant: ['tabular-nums'],
@@ -1077,7 +1275,7 @@ const createStyles = (colors: AppColors) =>
     autoDialerLaunchBtn: {
       backgroundColor: colors.success,
       borderRadius: 12,
-      paddingVertical: 13,
+      paddingVertical: 12,
       paddingHorizontal: 14,
       alignItems: 'center',
       justifyContent: 'center',
@@ -1088,19 +1286,7 @@ const createStyles = (colors: AppColors) =>
       fontWeight: '800',
     },
     bannerWrap: {
-      marginBottom: 16,
-    },
-    dialerResumeBanner: {
-      backgroundColor: colors.accentSoft,
-      borderWidth: 1,
-      borderColor: colors.primary,
-      borderRadius: 14,
-      padding: 14,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 12,
-      marginBottom: 16,
+      marginBottom: 14,
     },
     dialerResumeBannerWarning: {
       backgroundColor: colors.warningSoft,
@@ -1116,12 +1302,7 @@ const createStyles = (colors: AppColors) =>
     },
     dialerBannerTextCol: {
       flex: 1,
-    },
-    dialerBannerEyebrow: {
-      fontSize: 10.5,
-      fontWeight: '800',
-      color: colors.primary,
-      letterSpacing: 0.5,
+      minWidth: 0,
     },
     dialerBannerEyebrowWarning: {
       fontSize: 10.5,
@@ -1130,31 +1311,33 @@ const createStyles = (colors: AppColors) =>
       letterSpacing: 0.5,
     },
     dialerBannerTitle: {
-      fontSize: 14.5,
+      fontSize: 14,
       fontWeight: '800',
       color: colors.text,
       marginTop: 2,
     },
     dialerBannerSubtext: {
-      fontSize: 12.5,
+      fontSize: 12,
       color: colors.secondary,
       marginTop: 2,
     },
     dialerBannerChevron: {
-      fontSize: 22,
+      fontSize: 20,
       fontWeight: '700',
-      color: colors.primary,
+      color: colors.warning,
+      flexShrink: 0,
     },
     sectionHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 10,
-      marginTop: 4,
+      marginTop: 2,
+      gap: 8,
     },
     sectionTitle: {
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: 15.5,
+      fontWeight: '800',
       color: colors.text,
     },
     viewAllLink: {
@@ -1169,6 +1352,7 @@ const createStyles = (colors: AppColors) =>
     },
     statCardCompact: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.surface,
       borderRadius: 14,
       paddingVertical: 14,
@@ -1186,13 +1370,79 @@ const createStyles = (colors: AppColors) =>
       right: 0,
       height: 3.5,
     },
+    paymentCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 15,
+      borderWidth: 1,
+      borderColor: colors.border,
+      marginBottom: 18,
+    },
+    paymentHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      marginBottom: 12,
+    },
+    paymentTitleCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    paymentCardTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.text,
+    },
+    paymentCardSubtitle: {
+      fontSize: 12,
+      color: colors.muted,
+      marginTop: 2,
+      fontWeight: '500',
+    },
+    paymentLedgerPill: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 999,
+      flexShrink: 0,
+    },
+    paymentLedgerPillText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    paymentGrid: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    paymentMetricTile: {
+      flex: 1,
+      minWidth: 0,
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+      alignItems: 'center',
+    },
+    paymentMetricLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.muted,
+    },
+    paymentMetricValue: {
+      fontSize: 15.5,
+      fontWeight: '800',
+      marginTop: 4,
+      fontVariant: ['tabular-nums'],
+    },
     pipelineStripCard: {
       backgroundColor: colors.surface,
       borderRadius: 14,
       padding: 14,
       borderWidth: 1,
       borderColor: colors.border,
-      marginBottom: 12,
+      marginBottom: 10,
     },
     pipelineHeaderRow: {
       flexDirection: 'row',
@@ -1247,14 +1497,17 @@ const createStyles = (colors: AppColors) =>
       color: colors.muted,
       fontVariant: ['tabular-nums'],
     },
-    statsGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
+    leadGridWrap: {
       gap: 10,
-      marginBottom: 14,
+      marginBottom: 18,
+    },
+    leadGridRow: {
+      flexDirection: 'row',
+      gap: 10,
     },
     statCard: {
-      flexGrow: 1,
+      flex: 1,
+      minWidth: 0,
       backgroundColor: colors.surface,
       borderRadius: 14,
       paddingVertical: 14,
@@ -1284,43 +1537,10 @@ const createStyles = (colors: AppColors) =>
       color: colors.muted,
       marginTop: 4,
     },
-    quickActionRow: {
-      flexDirection: 'row',
-      gap: 10,
-      marginBottom: 20,
-    },
-    primaryActionBtn: {
-      flex: 1,
-      backgroundColor: colors.primary,
-      borderRadius: 12,
-      paddingVertical: 13,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    primaryActionBtnText: {
-      color: colors.onPrimary,
-      fontSize: 13.5,
-      fontWeight: '700',
-    },
-    secondaryActionBtn: {
-      flex: 1,
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      paddingVertical: 13,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    secondaryActionBtnText: {
-      color: colors.text,
-      fontSize: 13.5,
-      fontWeight: '600',
-    },
     emptyCard: {
       backgroundColor: colors.surface,
       borderRadius: 16,
-      padding: 22,
+      padding: 20,
       borderWidth: 1,
       borderColor: colors.border,
       alignItems: 'center',
@@ -1334,7 +1554,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 13,
       color: colors.muted,
       textAlign: 'center',
-      marginTop: 6,
+      marginTop: 5,
       lineHeight: 18,
     },
     recentList: {
@@ -1363,6 +1583,7 @@ const createStyles = (colors: AppColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       marginTop: 1,
+      flexShrink: 0,
     },
     leadInitialsText: {
       fontSize: 13.5,
@@ -1371,6 +1592,7 @@ const createStyles = (colors: AppColors) =>
     },
     leadHeaderTitleCol: {
       flex: 1,
+      minWidth: 0,
     },
     leadPreviewName: {
       fontSize: 15.5,
@@ -1378,7 +1600,7 @@ const createStyles = (colors: AppColors) =>
       color: colors.text,
     },
     leadPreviewPhone: {
-      fontSize: 13.5,
+      fontSize: 13,
       fontWeight: '600',
       color: colors.secondary,
       marginTop: 2,
@@ -1453,74 +1675,5 @@ const createStyles = (colors: AppColors) =>
     },
     buttonPressed: {
       opacity: 0.8,
-    },
-    admissionsQuickCard: {
-      backgroundColor: colors.surface,
-      borderRadius: 16,
-      padding: 15,
-      borderWidth: 1,
-      borderColor: colors.border,
-      marginBottom: 18,
-    },
-    admissionsQuickHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      gap: 10,
-    },
-    admissionsQuickEyebrow: {
-      fontSize: 11,
-      fontWeight: '700',
-      letterSpacing: 0.5,
-      color: colors.muted,
-    },
-    admissionsQuickTotal: {
-      fontSize: 22,
-      fontWeight: '800',
-      color: colors.primary,
-      marginTop: 2,
-    },
-    admissionsQuickRight: {
-      alignItems: 'flex-end',
-      gap: 6,
-    },
-    admissionsCountBadge: {
-      backgroundColor: colors.accentSoft,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: 999,
-    },
-    admissionsCountBadgeText: {
-      fontSize: 11.5,
-      fontWeight: '700',
-      color: colors.primary,
-    },
-    admissionsQuickLink: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.primary,
-    },
-    admissionsQuickFooter: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      marginTop: 10,
-      paddingTop: 9,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: colors.border,
-    },
-    admissionsQuickPaid: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: colors.success,
-    },
-    admissionsQuickDot: {
-      fontSize: 12.5,
-      color: colors.muted,
-    },
-    admissionsQuickPending: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: colors.warning,
     },
   });

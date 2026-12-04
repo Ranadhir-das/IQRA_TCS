@@ -295,9 +295,16 @@ export default function EmployeeAdmissionsScreen() {
             {/* Earnings & Admissions Hero Card */}
             <View style={styles.earningsHeroCard}>
               <View style={styles.earningsHeroTop}>
-                <View>
-                  <Text style={styles.earningsEyebrow}>TOTAL CREDITED AMOUNT</Text>
-                  <Text style={styles.earningsTotalValue}>
+                <View style={styles.earningsHeroLeft}>
+                  <Text style={styles.earningsEyebrow} numberOfLines={1}>
+                    TOTAL CREDITED AMOUNT
+                  </Text>
+                  <Text
+                    style={styles.earningsTotalValue}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                  >
                     {formatInrAmount(summary.total_caller_amount)}
                   </Text>
                 </View>
@@ -305,7 +312,7 @@ export default function EmployeeAdmissionsScreen() {
                   <Text style={styles.confirmedCountValue}>
                     {summary.total_admissions}
                   </Text>
-                  <Text style={styles.confirmedCountLabel}>
+                  <Text style={styles.confirmedCountLabel} numberOfLines={1}>
                     {summary.total_admissions === 1 ? 'Admission' : 'Admissions'}
                   </Text>
                 </View>
@@ -313,26 +320,43 @@ export default function EmployeeAdmissionsScreen() {
 
               <View style={styles.heroSplitGrid}>
                 <View style={styles.heroSplitTile}>
-                  <Text style={[styles.heroSplitValue, { color: colors.success }]}>
+                  <Text
+                    style={[styles.heroSplitValue, { color: colors.success }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                  >
                     {formatInrAmount(summary.paid_caller_amount)}
                   </Text>
-                  <Text style={styles.heroSplitLabel}>
+                  <Text style={styles.heroSplitLabel} numberOfLines={1}>
                     Paid ({summary.paid_count})
                   </Text>
                 </View>
                 <View style={styles.heroSplitTile}>
-                  <Text style={[styles.heroSplitValue, { color: colors.warning }]}>
+                  <Text
+                    style={[styles.heroSplitValue, { color: colors.warning }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                  >
                     {formatInrAmount(summary.pending_caller_amount)}
                   </Text>
-                  <Text style={styles.heroSplitLabel}>
+                  <Text style={styles.heroSplitLabel} numberOfLines={1}>
                     Pending ({summary.pending_count})
                   </Text>
                 </View>
                 <View style={styles.heroSplitTile}>
-                  <Text style={[styles.heroSplitValue, { color: colors.primary }]}>
+                  <Text
+                    style={[styles.heroSplitValue, { color: colors.primary }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                  >
                     {summary.this_month_admissions}
                   </Text>
-                  <Text style={styles.heroSplitLabel}>This Month</Text>
+                  <Text style={styles.heroSplitLabel} numberOfLines={1}>
+                    This Month
+                  </Text>
                 </View>
               </View>
             </View>
@@ -499,7 +523,12 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 10,
       marginBottom: 14,
+    },
+    earningsHeroLeft: {
+      flex: 1,
+      minWidth: 0,
     },
     earningsEyebrow: {
       fontSize: 11,
@@ -519,6 +548,7 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 12,
       paddingVertical: 8,
       alignItems: 'center',
+      flexShrink: 0,
     },
     confirmedCountValue: {
       fontSize: 18,
@@ -536,6 +566,7 @@ const createStyles = (colors: AppColors) =>
     },
     heroSplitTile: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.surfaceMuted,
       borderRadius: 12,
       paddingVertical: 10,
@@ -716,8 +747,10 @@ const createStyles = (colors: AppColors) =>
     },
     metaRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
       marginBottom: 6,
     },
     metaText: {

@@ -200,14 +200,29 @@ class AppReleaseUpdateTests(TestCase):
         self.assertEqual(data["release_notes"], ["Faster auto dialer", "In-app updates"])
         self.assertTrue(data["download_url"].endswith("/api/v1/app-update/download/"))
 
-        dl_res = self.api.get("/api/v1/app-update/download/")
+        dl_res = self.api.get(
+            "/api/v1/app-update/download/",
+            HTTP_ACCEPT="application/vnd.android.package-archive, application/octet-stream",
+        )
         self.assertEqual(dl_res.status_code, status.HTTP_200_OK)
         self.assertEqual(dl_res["Content-Type"], "application/vnd.android.package-archive")
         body = b"".join(dl_res.streaming_content)
         self.assertEqual(hashlib.sha256(body).hexdigest(), rel2.sha256)
 
+        # Unauthenticated request with Android APK Accept header must return 401 (never 406)
+        self.api.force_authenticate(user=None)
+        unauth_dl = self.api.get(
+            "/api/v1/app-update/download/",
+            HTTP_ACCEPT="application/vnd.android.package-archive, application/octet-stream",
+        )
+        self.assertEqual(unauth_dl.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.api.force_authenticate(user=self.employee)
+
         with override_settings(APP_RELEASE_USE_X_ACCEL_REDIRECT=True):
-            accel_res = self.api.get("/api/v1/app-update/download/")
+            accel_res = self.api.get(
+                "/api/v1/app-update/download/",
+                HTTP_ACCEPT="application/vnd.android.package-archive, application/octet-stream",
+            )
             self.assertEqual(accel_res.status_code, status.HTTP_200_OK)
             self.assertTrue(accel_res["X-Accel-Redirect"].startswith("/media/app_releases/"))
 

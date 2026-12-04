@@ -1,5 +1,6 @@
 """Authenticated mobile In-App Update metadata and zero-copy APK download views."""
 
+import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -8,6 +9,7 @@ from django.http import FileResponse, HttpResponse
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -15,6 +17,29 @@ from apps.accounts.api.permissions import IsActiveAuthenticatedUser
 from apps.releases.services import get_published_release
 
 APK_CONTENT_TYPE = "application/vnd.android.package-archive"
+
+
+class ApkBinaryRenderer(BaseRenderer):
+    """Allow DRF content negotiation for Android APK Accept headers."""
+
+    media_type = APK_CONTENT_TYPE
+    format = "apk"
+    charset = None
+    render_style = "binary"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if data is None:
+            return b""
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+        return json.dumps(data).encode("utf-8")
+
+
+class OctetStreamBinaryRenderer(ApkBinaryRenderer):
+    """Allow DRF content negotiation for generic binary Accept headers."""
+
+    media_type = "application/octet-stream"
+    format = "bin"
 
 
 def _build_download_url(request) -> str:
@@ -72,6 +97,7 @@ class AppUpdateDownloadView(APIView):
     """GET /api/v1/app-update/download/ — Stream verified signed APK to authenticated app."""
 
     permission_classes = [IsAuthenticated, IsActiveAuthenticatedUser]
+    renderer_classes = [ApkBinaryRenderer, OctetStreamBinaryRenderer, JSONRenderer]
 
     def get(self, request):
         release = get_published_release()

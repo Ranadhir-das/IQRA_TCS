@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
@@ -22,6 +22,7 @@ import {
   fetchMyAdmissionsSummary,
   formatInrAmount,
 } from '../../services/admissions.ts';
+import { formatRoleDisplay } from '../../services/auth.ts';
 import { fetchPeerAppreciationStatus } from '../../services/peerAppreciation.ts';
 import {
   fetchMyRecognitionSummary,
@@ -76,16 +77,19 @@ const detailStyles = StyleSheet.create({
   row: {
     paddingVertical: 12,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 14,
+    gap: 12,
   },
   label: {
     fontSize: 13.5,
     fontWeight: '600',
+    flexShrink: 1,
+    maxWidth: '46%',
   },
   value: {
     flex: 1,
+    minWidth: 0,
     fontSize: 14,
     fontWeight: '600',
     textAlign: 'right',
@@ -109,8 +113,13 @@ export default function EmployeeAccountScreen() {
     useState<EmployeeRecognitionSummary | null>(null);
   const [recordingSnapshot, setRecordingSnapshot] =
     useState<RecordingSyncSnapshot | null>(null);
+  const lastFetchedAtRef = useRef(0);
 
-  const loadPeerStatus = useCallback(async () => {
+  const loadPeerStatus = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && lastFetchedAtRef.current > 0 && now - lastFetchedAtRef.current < 15_000) {
+      return;
+    }
     try {
       const [peerData, admData, recogData, recSnap] = await Promise.all([
         fetchPeerAppreciationStatus().catch(() => null),
@@ -118,6 +127,7 @@ export default function EmployeeAccountScreen() {
         fetchMyRecognitionSummary().catch(() => null),
         user?.id ? getRecordingSyncSnapshot(user.id).catch(() => null) : Promise.resolve(null),
       ]);
+      lastFetchedAtRef.current = Date.now();
       if (peerData) setPeerStatus(peerData);
       if (admData) setAdmissionSummary(admData);
       if (recogData) setRecognitionSummary(recogData);
@@ -129,14 +139,14 @@ export default function EmployeeAccountScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadPeerStatus();
+      void loadPeerStatus(false);
     }, [loadPeerStatus])
   );
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([refreshProfile(), loadPeerStatus()]);
+      await Promise.all([refreshProfile(), loadPeerStatus(true)]);
     } finally {
       setRefreshing(false);
     }
@@ -145,7 +155,7 @@ export default function EmployeeAccountScreen() {
   const handleSignOut = () => {
     Alert.alert(
       'Sign Out',
-      'Are you sure you want to sign out of your employee account?',
+      'Are you sure you want to sign out of your IQRA TCS account?',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -205,7 +215,7 @@ export default function EmployeeAccountScreen() {
               isCompact && styles.screenTitleCompact,
             ]}
           >
-            Employee Account
+            My Account
           </Text>
 
           {/* Identity Hero Card */}
@@ -224,13 +234,13 @@ export default function EmployeeAccountScreen() {
             <View style={styles.badgesRow}>
               <View style={styles.rolePill}>
                 <Text style={styles.rolePillText}>
-                  {user?.role || 'EMPLOYEE'}
+                  {formatRoleDisplay(user?.role)}
                 </Text>
               </View>
               <View style={styles.activePill}>
                 <View style={styles.activeDot} />
                 <Text style={styles.activePillText}>
-                  {user?.is_active ? 'ACTIVE' : 'INACTIVE'}
+                  {user?.is_active ? 'Active' : 'Inactive'}
                 </Text>
               </View>
             </View>
@@ -516,6 +526,11 @@ export default function EmployeeAccountScreen() {
               colors={colors}
             />
             <ProfileDetailRow
+              label="Role"
+              value={formatRoleDisplay(user?.role)}
+              colors={colors}
+            />
+            <ProfileDetailRow
               label="Designation"
               value={user?.designation || 'Not specified'}
               colors={colors}
@@ -600,7 +615,7 @@ export default function EmployeeAccountScreen() {
               <View style={styles.flexOne}>
                 <Text style={styles.preferenceTitle}>Change Password</Text>
                 <Text style={styles.preferenceSubtext}>
-                  Update your IQRA TCS employee password
+                  Update your IQRA TCS account password
                 </Text>
               </View>
               <Text style={styles.chevronText}>›</Text>
@@ -733,7 +748,9 @@ const createStyles = (colors: AppColors) =>
     },
     badgesRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 8,
       marginTop: 10,
     },
@@ -790,6 +807,7 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 10,
       paddingVertical: 3.5,
       borderRadius: 999,
+      flexShrink: 0,
     },
     cyclePillText: {
       fontSize: 11.5,
@@ -803,6 +821,7 @@ const createStyles = (colors: AppColors) =>
     },
     peerHighlightTile: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.surfaceMuted,
       borderRadius: 12,
       paddingVertical: 10,
@@ -846,6 +865,8 @@ const createStyles = (colors: AppColors) =>
       marginBottom: 6,
     },
     sectionCardTitleNoMargin: {
+      flex: 1,
+      minWidth: 0,
       fontSize: 15,
       fontWeight: '700',
       color: colors.text,
@@ -868,6 +889,7 @@ const createStyles = (colors: AppColors) =>
     },
     flexOne: {
       flex: 1,
+      minWidth: 0,
     },
     preferenceTitle: {
       fontSize: 14.5,
@@ -904,6 +926,7 @@ const createStyles = (colors: AppColors) =>
     },
     profileAwardsStrip: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
@@ -940,6 +963,7 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 10,
       paddingVertical: 3.5,
       borderRadius: 999,
+      flexShrink: 0,
     },
     starTierPillText: {
       fontSize: 11.5,

@@ -37,21 +37,22 @@ class IsAdminRole(BasePermission):
 
 class IsEmployeeRole(BasePermission):
     """
-    Allow access only to active, non-superuser users with the EMPLOYEE role.
+    Allow access only to active, non-superuser calling accounts (EMPLOYEE or MANAGER).
+
+    ADMIN users and superusers are explicitly excluded from caller-only paths.
 
     Usage:
         permission_classes = [IsAuthenticated, IsEmployeeRole]
     """
 
-    message = "Employee access required."
+    message = "Caller account access required."
 
     def has_permission(self, request, view):
         return bool(
             request.user
             and request.user.is_authenticated
             and request.user.is_active
-            and request.user.role == User.Role.EMPLOYEE
-            and not request.user.is_superuser
+            and request.user.is_caller
         )
 
 

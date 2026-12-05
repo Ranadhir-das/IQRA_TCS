@@ -6,7 +6,7 @@ import {
 } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, InteractionManager, StyleSheet, Text, View } from 'react-native';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { AppUpdateModal } from '../components/AppUpdateModal.tsx';
 import { PeerAppreciationModal } from '../components/PeerAppreciationModal.tsx';
@@ -14,6 +14,7 @@ import { APP_NAME, APP_SUBTITLE } from '../constants/config.ts';
 import { AppThemeProvider, useAppTheme } from '../context/AppThemeContext.tsx';
 import { AuthProvider, useAuth } from '../context/AuthContext.tsx';
 import { AutoDialerProvider } from '../context/AutoDialerContext.tsx';
+import { isCallerRole } from '../services/auth.ts';
 import { runOutgoingRecordingSyncPass } from '../services/recordingSyncEngine.ts';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -30,7 +31,7 @@ function AuthRouteGuard() {
     const isEmployeeAuthenticated =
       status === 'authenticated' &&
       Boolean(user) &&
-      user?.role === 'EMPLOYEE' &&
+      isCallerRole(user?.role) &&
       user?.is_active === true;
 
     if (!isEmployeeAuthenticated) {
@@ -50,13 +51,22 @@ function AuthRouteGuard() {
 
 function RecordingSyncLifecycleTrigger({ userId }: { userId: number }) {
   useEffect(() => {
-    void runOutgoingRecordingSyncPass(userId).catch(() => {});
+    // Defer initial background recording scan until after first-paint interactions
+    // so Home loads and responds instantly without bridge contention.
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const interactionTask = InteractionManager.runAfterInteractions(() => {
+      timeoutId = setTimeout(() => {
+        void runOutgoingRecordingSyncPass(userId).catch(() => {});
+      }, 1500);
+    });
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         void runOutgoingRecordingSyncPass(userId).catch(() => {});
       }
     });
     return () => {
+      interactionTask.cancel();
+      if (timeoutId) clearTimeout(timeoutId);
       sub.remove();
     };
   }, [userId]);
@@ -98,7 +108,7 @@ function RootNavigator() {
   const isEmployeeAuthenticated =
     status === 'authenticated' &&
     Boolean(user) &&
-    user?.role === 'EMPLOYEE' &&
+    isCallerRole(user?.role) &&
     user?.is_active === true;
 
   return (

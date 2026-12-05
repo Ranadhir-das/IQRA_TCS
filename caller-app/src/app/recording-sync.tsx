@@ -712,7 +712,11 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.surface,
     },
     headerTitle: {
-      fontSize: 17,
+      flex: 1,
+      minWidth: 0,
+      textAlign: 'center',
+      marginHorizontal: 8,
+      fontSize: 16.5,
       fontWeight: '800',
       color: colors.text,
     },
@@ -723,6 +727,7 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.accentSoft,
       minWidth: 74,
       alignItems: 'center',
+      flexShrink: 0,
     },
     headerActionText: {
       fontSize: 12.5,
@@ -789,6 +794,8 @@ const createStyles = (colors: AppColors) =>
       marginBottom: 6,
     },
     cardTitle: {
+      flex: 1,
+      minWidth: 0,
       fontSize: 15.5,
       fontWeight: '800',
       color: colors.text,
@@ -803,6 +810,7 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 9,
       paddingVertical: 3.5,
       borderRadius: 999,
+      flexShrink: 0,
     },
     statusPillText: {
       fontSize: 11,
@@ -823,6 +831,7 @@ const createStyles = (colors: AppColors) =>
     },
     flexOne: {
       flex: 1,
+      minWidth: 0,
     },
     rowTitle: {
       fontSize: 14,
@@ -840,13 +849,14 @@ const createStyles = (colors: AppColors) =>
     },
     accessHeader: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 8,
+      gap: 6,
     },
     accessTitle: {
       flex: 1,
-      minWidth: 0,
+      minWidth: 160,
     },
     accessStateText: {
       fontSize: 12,
@@ -855,6 +865,7 @@ const createStyles = (colors: AppColors) =>
     },
     btnRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 10,
       marginTop: 10,
     },
@@ -903,6 +914,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 12,
       fontWeight: '700',
       color: colors.muted,
+      flexShrink: 0,
     },
     emptyText: {
       fontSize: 13,
@@ -941,6 +953,7 @@ const createStyles = (colors: AppColors) =>
     },
     jobActionRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 8,
       marginTop: 9,
     },

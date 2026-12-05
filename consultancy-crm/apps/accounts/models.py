@@ -30,6 +30,8 @@ class User(AbstractUser):
         MANAGER = "MANAGER", "Manager"
         EMPLOYEE = "EMPLOYEE", "Employee"
 
+    CALLER_ROLES = (Role.EMPLOYEE, Role.MANAGER)
+
     role = models.CharField(
         max_length=20,
         choices=Role.choices,
@@ -106,6 +108,11 @@ class User(AbstractUser):
     def is_employee(self) -> bool:
         """True only for non-superuser EMPLOYEE role users."""
         return self.role == self.Role.EMPLOYEE and not self.is_superuser
+
+    @property
+    def is_caller(self) -> bool:
+        """True for non-superuser accounts permitted to make calls via the mobile app (EMPLOYEE or MANAGER)."""
+        return self.role in self.CALLER_ROLES and not self.is_superuser
 
     @property
     def can_access_webcrm(self) -> bool:

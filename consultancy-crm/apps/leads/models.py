@@ -41,7 +41,7 @@ class Lead(models.Model):
         blank=True,
         on_delete=models.PROTECT,
         related_name="assigned_iqra_leads",
-        limit_choices_to=Q(role="EMPLOYEE", is_active=True, is_superuser=False),
+        limit_choices_to=Q(role__in=["EMPLOYEE", "MANAGER"], is_active=True, is_superuser=False),
     )
     internal_notes = models.TextField(blank=True)
     is_archived = models.BooleanField(default=False)
@@ -83,13 +83,13 @@ class Lead(models.Model):
         user_model = self._meta.get_field("assigned_to").remote_field.model
         eligible = user_model._default_manager.filter(
             pk=self.assigned_to_id,
-            role="EMPLOYEE",
+            role__in=["EMPLOYEE", "MANAGER"],
             is_active=True,
             is_superuser=False,
         ).exists()
         if not eligible:
             raise ValidationError(
-                {"assigned_to": "Assignees must be active, non-superuser employees."}
+                {"assigned_to": "Assignees must be active, non-superuser employees or managers."}
             )
 
     def __str__(self) -> str:

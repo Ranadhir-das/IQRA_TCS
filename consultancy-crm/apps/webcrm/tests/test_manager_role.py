@@ -325,32 +325,64 @@ class ManagerRoleSecurityTestCase(TestCase):
         if revoked_resp.status_code == 302:
             self.assertIn(reverse("webcrm:login"), revoked_resp["Location"])
 
-    def test_manager_blocked_from_admin_and_employee_rest_apis(self):
-        token = str(RefreshToken.for_user(self.manager_a).access_token)
-        auth = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+    def test_manager_blocked_from_admin_rest_apis_but_can_act_as_mobile_caller(self):
         api_client = Client()
 
-        # Blocked on Admin-only and Employee-only REST APIs
-        blocked_urls = [
+        # 1. Manager logs into the mobile caller API with the exact same CRM username & password
+        login_resp = api_client.post(
+            "/api/v1/auth/login/",
+            {"username": self.manager_a.username, "password": self.password},
+            content_type="application/json",
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        login_data = login_resp.json()
+        self.assertEqual(login_data["user"]["role"], User.Role.MANAGER)
+        token = login_data["access"]
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+        # 2. Still strictly blocked (403/405) on ALL Admin-only REST APIs
+        admin_blocked_urls = [
             "/api/v1/auth/employees/",
             f"/api/v1/auth/employees/{self.caller1.id}/reset-password/",
-            "/api/v1/leads/",
-            "/api/v1/calls/",
-            "/api/v1/follow-ups/",
             "/api/v1/reports/dashboard/",
-            "/api/v1/reports/employee-summary/",
-            "/api/v1/admissions/",
-            "/api/v1/recognition/",
+            "/api/v1/reports/employees/",
+            "/api/v1/reports/export/?report_type=calls",
             "/api/v1/peer-appreciation/",
-            "/api/v1/peer-appreciation/status/",
         ]
-        for url in blocked_urls:
+        for url in admin_blocked_urls:
             resp = api_client.get(url, **auth)
             self.assertIn(
                 resp.status_code,
                 (403, 405),
-                f"Expected 403/405 for MANAGER on {url}, got {resp.status_code}",
+                f"Expected 403/405 for MANAGER on admin API {url}, got {resp.status_code}",
             )
+
+        # Admin-only POST mutations -> 403
+        self.assertEqual(
+            api_client.post(
+                "/api/v1/leads/",
+                {"name": "Blocked Lead", "phone": "+919000099999"},
+                content_type="application/json",
+                **auth,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            api_client.post(
+                "/api/v1/admissions/",
+                {
+                    "source_type": "EXTERNAL",
+                    "caller_id": self.caller1.id,
+                    "caller_amount": "500.00",
+                    "student_name": "Blocked",
+                    "student_phone": "+919000088888",
+                    "course_name": "BBA",
+                },
+                content_type="application/json",
+                **auth,
+            ).status_code,
+            403,
+        )
 
         # Explicitly POST reset-password and recognition award via API -> 403
         self.assertEqual(
@@ -733,3 +765,129 @@ class ManagerRoleSecurityTestCase(TestCase):
         self.assertEqual(deact_resp.status_code, 302)
         new_mgr.refresh_from_db()
         self.assertFalse(new_mgr.is_active)
+
+    def test_manager_full_mobile_caller_workflow_and_isolation(self):
+        """A manager assigned leads can call, update status, log calls, schedule follow-ups,
+        and inspect own admissions/recognition via mobile API while remaining isolated from other callers."""
+        from apps.admissions.services import create_admission
+        from apps.leads.services import set_lead_assignment
+        from apps.recognition.services import grant_employee_reward
+
+        mgr_lead = Lead.objects.create(
+            name="Manager Direct Lead",
+            phone="+919777700001",
+            course_interest="MBBS",
+            created_by=self.admin,
+        )
+        mgr_lead, changed = set_lead_assignment(mgr_lead, self.manager_a, self.admin, "Assign to manager")
+        self.assertTrue(changed)
+        self.assertEqual(mgr_lead.assigned_to_id, self.manager_a.pk)
+
+        api_client = Client()
+        login_resp = api_client.post(
+            "/api/v1/auth/login/",
+            {"username": self.manager_a.username, "password": self.password},
+            content_type="application/json",
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {login_resp.json()['access']}"}
+
+        # Mobile leads list shows ONLY manager's own assigned lead (not even caller1's lead!)
+        leads_resp = api_client.get("/api/v1/leads/", **auth)
+        self.assertEqual(leads_resp.status_code, 200)
+        lead_ids = [item["id"] for item in leads_resp.json()["results"]]
+        self.assertEqual(lead_ids, [mgr_lead.id])
+        self.assertEqual(api_client.get(f"/api/v1/leads/{self.lead1.id}/", **auth).status_code, 404)
+        self.assertEqual(api_client.get(f"/api/v1/leads/{self.lead2.id}/", **auth).status_code, 404)
+
+        # Update own lead status
+        status_resp = api_client.post(
+            f"/api/v1/leads/{mgr_lead.id}/status/",
+            {"status": Lead.Status.INTERESTED},
+            content_type="application/json",
+            **auth,
+        )
+        self.assertEqual(status_resp.status_code, 200)
+        mgr_lead.refresh_from_db()
+        self.assertEqual(mgr_lead.status, Lead.Status.INTERESTED)
+
+        # Submit an outgoing call for own lead
+        now = timezone.now()
+        call_resp = api_client.post(
+            "/api/v1/calls/",
+            {
+                "lead_id": mgr_lead.id,
+                "client_event_id": str(uuid.uuid4()),
+                "outcome_code": self.outcome.code,
+                "started_at": (now - timedelta(minutes=2)).isoformat(),
+                "ended_at": (now - timedelta(minutes=1)).isoformat(),
+                "employee_notes": "Manager called student directly",
+            },
+            content_type="application/json",
+            **auth,
+        )
+        self.assertEqual(call_resp.status_code, 201)
+        mgr_call_id = call_resp.json()["id"]
+
+        # Schedule a follow-up for own lead
+        fu_resp = api_client.post(
+            "/api/v1/follow-ups/",
+            {
+                "lead_id": mgr_lead.id,
+                "call_id": mgr_call_id,
+                "scheduled_at": (now + timedelta(days=2)).isoformat(),
+                "notes": "Manager callback",
+            },
+            content_type="application/json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+            **auth,
+        )
+        self.assertEqual(fu_resp.status_code, 201)
+
+        # Mobile workspace, admissions, recognition, and peer-appreciation endpoints all work for Manager
+        self.assertEqual(api_client.get("/api/v1/reports/employee-summary/", **auth).status_code, 200)
+        self.assertEqual(api_client.get("/api/v1/admissions/", **auth).status_code, 200)
+        self.assertEqual(api_client.get("/api/v1/admissions/summary/", **auth).status_code, 200)
+        self.assertEqual(api_client.get("/api/v1/recognition/", **auth).status_code, 200)
+        self.assertEqual(api_client.get("/api/v1/recognition/summary/", **auth).status_code, 200)
+        self.assertEqual(api_client.get("/api/v1/peer-appreciation/status/", **auth).status_code, 200)
+
+        # Admin can credit an admission and award stars/points to the calling Manager
+        mgr_adm = create_admission(
+            actor=self.admin,
+            source_type=Admission.SourceType.LEAD,
+            lead=mgr_lead,
+            caller=self.manager_a,
+            caller_amount="3500.00",
+            course_name="MBBS",
+        )
+        grant_employee_reward(
+            actor=self.admin,
+            employee=self.manager_a,
+            stars=2,
+            points=150,
+            title="Manager Top Closer",
+        )
+        self.assertEqual(
+            api_client.get("/api/v1/admissions/summary/", **auth).json()["total_admissions"],
+            1,
+        )
+        self.assertEqual(
+            api_client.get("/api/v1/recognition/summary/", **auth).json()["total_stars"],
+            2,
+        )
+
+        # On Web CRM, Manager sees assigned callers' leads + own direct lead, NEVER caller2's lead
+        web_client = self._login_web(self.manager_a.username)
+        web_leads = web_client.get(reverse("webcrm:lead-list"))
+        self.assertContains(web_leads, "Manager Direct Lead")
+        self.assertContains(web_leads, self.lead1.name)
+        self.assertNotContains(web_leads, self.lead2.name)
+        self.assertEqual(
+            web_client.get(reverse("webcrm:admission-detail", args=[mgr_adm.id])).status_code,
+            200,
+        )
+        self.assertEqual(
+            web_client.get(reverse("webcrm:admission-detail", args=[self.adm2.id])).status_code,
+            404,
+        )

@@ -125,7 +125,7 @@ def build_dashboard_summary(
 
     lead_period_q = Q(created_at__gte=start_dt, created_at__lt=end_exclusive_dt)
     inactive_emp_owner_q = Q(
-        assigned_to__role=User.Role.EMPLOYEE,
+        assigned_to__role__in=User.CALLER_ROLES,
         assigned_to__is_superuser=False,
         assigned_to__is_active=False,
     )
@@ -287,7 +287,7 @@ def build_dashboard_summary(
     )
     pending_q = emp_followup_filter & Q(status=FollowUp.Status.PENDING)
     inactive_followup_owner_q = Q(
-        owner__role=User.Role.EMPLOYEE,
+        owner__role__in=User.CALLER_ROLES,
         owner__is_superuser=False,
         owner__is_active=False,
     )

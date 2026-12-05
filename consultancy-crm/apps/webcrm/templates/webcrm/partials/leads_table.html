@@ -99,7 +99,16 @@
                 </td>
                 <td>
                   {% if lead.assigned_to %}
-                    <a href="{% url 'webcrm:employee-detail' lead.assigned_to.id %}" class="fw-medium">{{ lead.assigned_to.username }}</a>
+                    {% if lead.assigned_to.is_manager %}
+                      {% if request.user.is_admin %}
+                        <a href="{% url 'webcrm:manager-detail' lead.assigned_to.id %}" class="fw-medium">{{ lead.assigned_to.username }}</a>
+                      {% else %}
+                        <span class="fw-medium">{{ lead.assigned_to.username }}</span>
+                      {% endif %}
+                      <span class="badge bg-info">Manager</span>
+                    {% else %}
+                      <a href="{% url 'webcrm:employee-detail' lead.assigned_to.id %}" class="fw-medium">{{ lead.assigned_to.username }}</a>
+                    {% endif %}
                     {% if not lead.assigned_to.is_active %}
                       <span class="badge bg-secondary">Inactive</span>
                     {% endif %}

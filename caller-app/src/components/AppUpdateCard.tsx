@@ -277,6 +277,7 @@ const createStyles = (colors: AppColors) =>
   StyleSheet.create({
     flexOne: {
       flex: 1,
+      minWidth: 0,
     },
     homeBanner: {
       flexDirection: 'row',
@@ -377,8 +378,10 @@ const createStyles = (colors: AppColors) =>
     },
     releaseMetaRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
     },
     releaseVersionText: {
       fontSize: 13.5,
@@ -409,8 +412,10 @@ const createStyles = (colors: AppColors) =>
     },
     progressHeaderRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
     },
     progressLabel: {
       fontSize: 12.5,

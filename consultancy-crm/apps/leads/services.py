@@ -41,13 +41,13 @@ def validate_assignment_actor(actor, *, lock=False):
 
 
 def validate_assignment_target(employee, *, lock=False):
-    """Return a current eligible employee, or None for explicit unassignment."""
+    """Return a current eligible caller (EMPLOYEE or MANAGER), or None for explicit unassignment."""
     if employee is None:
         return None
 
     user_model = get_user_model()
     users = user_model._default_manager.filter(
-        role=User.Role.EMPLOYEE,
+        role__in=User.CALLER_ROLES,
         is_active=True,
         is_superuser=False,
     )
@@ -57,7 +57,7 @@ def validate_assignment_target(employee, *, lock=False):
         return users.get(pk=getattr(employee, "pk", None))
     except user_model.DoesNotExist:
         raise ValidationError(
-            {"assigned_to": "Assignees must be active, non-superuser employees."}
+            {"assigned_to": "Assignees must be active, non-superuser employees or managers."}
         )
 
 
@@ -125,12 +125,8 @@ def update_employee_lead_lifecycle(*, lead_id, actor, **updates):
     except user_model.DoesNotExist:
         raise PermissionDenied("An active employee account is required.") from None
 
-    if (
-        not employee.is_active
-        or employee.role != User.Role.EMPLOYEE
-        or employee.is_superuser
-    ):
-        raise PermissionDenied("An active employee account is required.")
+    if not employee.is_active or not employee.is_caller:
+        raise PermissionDenied("An active caller account is required.")
 
     if lead.is_archived or lead.assigned_to_id != employee.pk:
         raise NotFound("Lead not found.")

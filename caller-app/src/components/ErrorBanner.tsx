@@ -80,6 +80,7 @@ const createStyles = (_colors: AppColors) =>
     },
     message: {
       flex: 1,
+      minWidth: 0,
       fontSize: 13.5,
       lineHeight: 19,
       fontWeight: '500',
@@ -87,6 +88,7 @@ const createStyles = (_colors: AppColors) =>
     actions: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexShrink: 0,
       gap: 8,
     },
     actionButton: {

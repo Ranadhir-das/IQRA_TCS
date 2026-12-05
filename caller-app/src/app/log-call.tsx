@@ -1040,6 +1040,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerCenter: {
       flex: 1,
+      minWidth: 0,
       alignItems: 'center',
       paddingHorizontal: 10,
     },
@@ -1079,15 +1080,17 @@ const createStyles = (colors: AppColors) =>
     },
     durationHeaderRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 10,
+      gap: 8,
       marginBottom: 10,
     },
     provenanceBadge: {
       paddingHorizontal: 9,
       paddingVertical: 3,
       borderRadius: 999,
+      flexShrink: 0,
     },
     provenanceBadgeDetected: {
       backgroundColor: colors.successSoft,
@@ -1120,6 +1123,7 @@ const createStyles = (colors: AppColors) =>
     },
     flexCol: {
       flex: 1,
+      minWidth: 0,
     },
     detectedLabel: {
       fontSize: 10.5,
@@ -1148,9 +1152,10 @@ const createStyles = (colors: AppColors) =>
     },
     timestampMetaRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 8,
+      gap: 6,
     },
     timestampMetaLabel: {
       fontSize: 12,
@@ -1202,6 +1207,7 @@ const createStyles = (colors: AppColors) =>
       fontWeight: '800',
       color: colors.text,
       flex: 1,
+      minWidth: 0,
     },
     sectionHint: {
       fontSize: 12.5,
@@ -1246,6 +1252,7 @@ const createStyles = (colors: AppColors) =>
     },
     outcomeLabel: {
       flex: 1,
+      minWidth: 0,
       fontSize: 14.5,
       fontWeight: '700',
       color: colors.text,
@@ -1257,6 +1264,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 11,
       fontWeight: '700',
       color: colors.muted,
+      flexShrink: 0,
     },
     outcomeCodeSelected: {
       color: colors.primary,
@@ -1295,6 +1303,7 @@ const createStyles = (colors: AppColors) =>
     },
     durationFieldCol: {
       flex: 1,
+      minWidth: 0,
     },
     fieldLabel: {
       fontSize: 12.5,
@@ -1316,10 +1325,11 @@ const createStyles = (colors: AppColors) =>
     },
     durationSummaryBox: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.surfaceMuted,
       borderRadius: 10,
       paddingVertical: 8,
-      paddingHorizontal: 10,
+      paddingHorizontal: 8,
       alignItems: 'center',
       justifyContent: 'center',
     },

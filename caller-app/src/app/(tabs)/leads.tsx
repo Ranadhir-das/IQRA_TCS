@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ActivityIndicator,
@@ -84,7 +84,7 @@ export default function AssignedLeadsScreen() {
     setStatusFilter('ALL');
   };
 
-  const handleQuickCall = async (item: EmployeeLead) => {
+  const handleQuickCall = useCallback(async (item: EmployeeLead) => {
     try {
       const res = await openNativeDialer(item.phone);
       router.push({
@@ -102,9 +102,9 @@ export default function AssignedLeadsScreen() {
         err instanceof Error ? err.message : 'Invalid phone number.'
       );
     }
-  };
+  }, []);
 
-  const renderLeadItem = ({ item }: { item: EmployeeLead }) => (
+  const renderLeadItem = useCallback(({ item }: { item: EmployeeLead }) => (
     <View style={styles.leadCard}>
       <Pressable
         accessibilityRole="button"
@@ -171,7 +171,14 @@ export default function AssignedLeadsScreen() {
             pressed && styles.leadCardPressed,
           ]}
         >
-          <Text style={styles.quickCallBtnText}>✆ Call</Text>
+          <Text
+            style={styles.quickCallBtnText}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            ✆ Call
+          </Text>
         </Pressable>
 
         <Pressable
@@ -192,7 +199,14 @@ export default function AssignedLeadsScreen() {
             pressed && styles.leadCardPressed,
           ]}
         >
-          <Text style={styles.quickActionBtnText}>Log Call</Text>
+          <Text
+            style={styles.quickActionBtnText}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Log Call
+          </Text>
         </Pressable>
 
         <Pressable
@@ -213,7 +227,14 @@ export default function AssignedLeadsScreen() {
             pressed && styles.leadCardPressed,
           ]}
         >
-          <Text style={styles.quickActionBtnText}>Follow-Up</Text>
+          <Text
+            style={styles.quickActionBtnText}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Follow-Up
+          </Text>
         </Pressable>
 
         <Pressable
@@ -230,11 +251,18 @@ export default function AssignedLeadsScreen() {
             pressed && styles.leadCardPressed,
           ]}
         >
-          <Text style={styles.quickDetailsBtnText}>Details ›</Text>
+          <Text
+            style={styles.quickDetailsBtnText}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Details ›
+          </Text>
         </Pressable>
       </View>
     </View>
-  );
+  ), [handleQuickCall, styles]);
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
@@ -379,6 +407,10 @@ export default function AssignedLeadsScreen() {
           data={leads}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderLeadItem}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews
           contentContainerStyle={[
             leads.length === 0 ? styles.emptyListContent : styles.listContent,
             {
@@ -471,6 +503,7 @@ const createStyles = (colors: AppColors) =>
     },
     titleRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 12,
@@ -478,6 +511,7 @@ const createStyles = (colors: AppColors) =>
     },
     titleCol: {
       flex: 1,
+      minWidth: 140,
     },
     screenTitle: {
       fontSize: 22,
@@ -505,7 +539,9 @@ const createStyles = (colors: AppColors) =>
     },
     headerActionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
+      flexShrink: 0,
       gap: 8,
     },
     autoDialerHeaderBtn: {
@@ -619,6 +655,7 @@ const createStyles = (colors: AppColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       marginTop: 1,
+      flexShrink: 0,
     },
     avatarBadgeText: {
       fontSize: 14,
@@ -627,6 +664,7 @@ const createStyles = (colors: AppColors) =>
     },
     titleBlock: {
       flex: 1,
+      minWidth: 0,
     },
     leadName: {
       fontSize: 16,
@@ -654,10 +692,11 @@ const createStyles = (colors: AppColors) =>
     },
     metaRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginTop: 11,
-      gap: 10,
+      gap: 8,
     },
     coursePill: {
       backgroundColor: colors.surfaceMuted,
@@ -695,7 +734,9 @@ const createStyles = (colors: AppColors) =>
     },
     quickCallBtn: {
       flex: 1,
+      minWidth: 0,
       paddingVertical: 10,
+      paddingHorizontal: 4,
       alignItems: 'center',
       justifyContent: 'center',
       borderRightWidth: StyleSheet.hairlineWidth,
@@ -708,7 +749,9 @@ const createStyles = (colors: AppColors) =>
     },
     quickActionBtn: {
       flex: 1.05,
+      minWidth: 0,
       paddingVertical: 10,
+      paddingHorizontal: 4,
       alignItems: 'center',
       justifyContent: 'center',
       borderRightWidth: StyleSheet.hairlineWidth,
@@ -721,7 +764,9 @@ const createStyles = (colors: AppColors) =>
     },
     quickDetailsBtn: {
       flex: 0.95,
+      minWidth: 0,
       paddingVertical: 10,
+      paddingHorizontal: 4,
       alignItems: 'center',
       justifyContent: 'center',
     },

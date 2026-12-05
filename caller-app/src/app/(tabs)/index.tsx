@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
@@ -24,6 +24,7 @@ import {
   fetchMyAdmissionsSummary,
   formatInrAmount,
 } from '../../services/admissions.ts';
+import { formatRoleDisplay } from '../../services/auth.ts';
 import { openNativeDialer } from '../../services/dialer.ts';
 import {
   fetchMyRecognitionSummary,
@@ -88,11 +89,22 @@ export default function EmployeeHomeScreen() {
     useState<EmployeeAdmissionsSummary | null>(null);
   const [recognitionSummary, setRecognitionSummary] =
     useState<EmployeeRecognitionSummary | null>(null);
+  const lastLoadedAtRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
 
   const loadDashboard = useCallback(async (isPullRefresh = false) => {
+    const now = Date.now();
+    if (
+      !isPullRefresh &&
+      lastLoadedAtRef.current > 0 &&
+      now - lastLoadedAtRef.current < 15_000
+    ) {
+      return;
+    }
+
     if (isPullRefresh) {
       setRefreshing(true);
-    } else {
+    } else if (!hasLoadedOnceRef.current) {
       setLoading(true);
     }
     setError(null);
@@ -103,6 +115,9 @@ export default function EmployeeHomeScreen() {
         fetchMyAdmissionsSummary().catch(() => null),
         fetchMyRecognitionSummary().catch(() => null),
       ]);
+
+      hasLoadedOnceRef.current = true;
+      lastLoadedAtRef.current = Date.now();
 
       if (admissionsData) {
         setAdmissionSummary(admissionsData);
@@ -313,20 +328,21 @@ export default function EmployeeHomeScreen() {
               </View>
 
               <View style={styles.identityTextCol}>
-                <View style={styles.nameBadgeRow}>
-                  <Text style={styles.employeeName} numberOfLines={1}>
-                    {displayName}
-                  </Text>
+                <Text style={styles.employeeName} numberOfLines={1}>
+                  {displayName}
+                </Text>
+                <View style={styles.roleSubRow}>
                   <View style={styles.roleBadge}>
-                    <Text style={styles.roleBadgeText}>
-                      {user?.role || 'EMPLOYEE'}
+                    <Text style={styles.roleBadgeText} numberOfLines={1}>
+                      {formatRoleDisplay(user?.role)}
                     </Text>
                   </View>
+                  <Text style={styles.employeeSubtext} numberOfLines={1}>
+                    {user?.designation?.trim()
+                      ? user.designation.trim()
+                      : `@${user?.username}`}
+                  </Text>
                 </View>
-                <Text style={styles.employeeSubtext} numberOfLines={1}>
-                  @{user?.username}
-                  {user?.designation ? ` · ${user.designation}` : ''}
-                </Text>
               </View>
 
               <Text style={styles.profileChevron}>›</Text>
@@ -1106,35 +1122,37 @@ const createStyles = (colors: AppColors) =>
       flex: 1,
       minWidth: 0,
     },
-    nameBadgeRow: {
+    roleSubRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 7,
+      marginTop: 4,
       flexWrap: 'wrap',
     },
     employeeName: {
       fontSize: 16.5,
       fontWeight: '800',
       color: colors.text,
-      flexShrink: 1,
     },
     roleBadge: {
       paddingHorizontal: 8,
-      paddingVertical: 2,
+      paddingVertical: 2.5,
       borderRadius: 999,
       backgroundColor: colors.accentSoft,
+      flexShrink: 0,
     },
     roleBadgeText: {
-      fontSize: 10,
-      fontWeight: '800',
+      fontSize: 10.5,
+      fontWeight: '700',
       color: colors.primary,
-      letterSpacing: 0.3,
+      letterSpacing: 0.2,
     },
     employeeSubtext: {
       fontSize: 12.5,
       color: colors.muted,
-      marginTop: 2,
       fontWeight: '500',
+      flexShrink: 1,
+      minWidth: 0,
     },
     profileChevron: {
       fontSize: 20,
@@ -1336,6 +1354,8 @@ const createStyles = (colors: AppColors) =>
       gap: 8,
     },
     sectionTitle: {
+      flex: 1,
+      minWidth: 0,
       fontSize: 15.5,
       fontWeight: '800',
       color: colors.text,
@@ -1344,6 +1364,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 13,
       fontWeight: '700',
       color: colors.primary,
+      flexShrink: 0,
     },
     statsRowThree: {
       flexDirection: 'row',

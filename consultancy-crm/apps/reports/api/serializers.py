@@ -142,12 +142,12 @@ class BaseReportFilterSerializer(serializers.Serializer):
     def validate_employee_id(self, value: int) -> int:
         exists = User.objects.filter(
             pk=value,
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_superuser=False,
         ).exists()
         if not exists:
             raise serializers.ValidationError(
-                "Select a valid non-superuser employee."
+                "Select a valid non-superuser employee or manager."
             )
         return value
 

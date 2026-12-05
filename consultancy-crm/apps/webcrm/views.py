@@ -135,12 +135,29 @@ def _active_employees():
     ).order_by("username")
 
 
+def _active_callers():
+    """Return active non-superuser caller accounts (EMPLOYEE and MANAGER) ordered by role/username."""
+    return User.objects.filter(
+        role__in=User.CALLER_ROLES,
+        is_active=True,
+        is_superuser=False,
+    ).order_by("role", "username")
+
+
 def _all_employees():
     """Return all non-superuser EMPLOYEE accounts ordered by active status then username."""
     return User.objects.filter(
         role=User.Role.EMPLOYEE,
         is_superuser=False,
     ).order_by("-is_active", "username", "id")
+
+
+def _all_callers():
+    """Return all non-superuser caller accounts (EMPLOYEE and MANAGER)."""
+    return User.objects.filter(
+        role__in=User.CALLER_ROLES,
+        is_superuser=False,
+    ).order_by("-is_active", "role", "username", "id")
 
 
 def _active_managers():
@@ -185,6 +202,30 @@ def _scoped_employees(user):
     qs = _all_employees()
     if scoped_ids is not None:
         qs = qs.filter(pk__in=scoped_ids)
+    return qs
+
+
+def _scoped_activity_ids(user) -> list[int] | None:
+    """Return None for unrestricted ADMIN, or assigned callers + the manager themselves.
+
+    Managers can also act as callers via the mobile app, so lead/call/recording/
+    follow-up/admission activity views include both their assigned callers and
+    their own calling activity (never other teams or unassigned leads).
+    """
+    scoped_ids = _scoped_employee_ids(user)
+    if scoped_ids is None:
+        return None
+    if user.is_manager:
+        return [*scoped_ids, user.pk]
+    return scoped_ids
+
+
+def _scoped_activity_callers(user):
+    """Return caller dropdown options for activity filters (Admin: all callers; Manager: team + self)."""
+    activity_ids = _scoped_activity_ids(user)
+    qs = _all_callers()
+    if activity_ids is not None:
+        qs = qs.filter(pk__in=activity_ids)
     return qs
 
 
@@ -692,7 +733,7 @@ def _build_dashboard_analytics(
 @crm_staff_required
 def dashboard_view(request):
     """GET /crm/ — Organization-wide (Admin) or team-scoped (Manager) CRM analytics dashboard."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    scoped_ids = _scoped_activity_ids(request.user)
     raw_filters = {}
     for key in ("date_from", "date_to", "employee_id"):
         val = (request.GET.get(key) or "").strip()
@@ -803,8 +844,8 @@ def dashboard_view(request):
 
 @crm_staff_required
 def lead_list_view(request):
-    """GET /crm/leads/ — Search, filter, paginate (Admin: all + bulk-assign; Manager: assigned callers only)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/leads/ — Search, filter, paginate (Admin: all + bulk-assign; Manager: assigned callers + self)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     qs = Lead.objects.select_related("assigned_to", "created_by")
     if scoped_ids is not None:
         qs = qs.filter(assigned_to_id__in=scoped_ids)
@@ -865,8 +906,8 @@ def lead_list_view(request):
         "active_nav": "leads",
         "page_obj": page_obj,
         "lead_statuses": Lead.Status.choices,
-        "employees": _scoped_employees(request.user),
-        "active_employees": _active_employees() if request.user.is_admin else User.objects.none(),
+        "employees": _scoped_activity_callers(request.user),
+        "active_employees": _active_callers() if request.user.is_admin else User.objects.none(),
         "filters": {
             "search": search_term,
             "status": status_filter,
@@ -941,7 +982,7 @@ def lead_detail_view(request, pk: int):
     """GET /crm/leads/<pk>/ — Lead detail, call & follow-up history (Admin: all + mutations; Manager: team-scoped read-only)."""
     from apps.admissions.models import Admission
 
-    scoped_ids = _scoped_employee_ids(request.user)
+    scoped_ids = _scoped_activity_ids(request.user)
     lead_qs = Lead.objects.select_related("assigned_to", "created_by")
     if scoped_ids is not None:
         lead_qs = lead_qs.filter(assigned_to_id__in=scoped_ids)
@@ -972,7 +1013,7 @@ def lead_detail_view(request, pk: int):
         {
             "active_nav": "leads",
             "lead": lead,
-            "active_employees": _active_employees() if request.user.is_admin else User.objects.none(),
+            "active_employees": _active_callers() if request.user.is_admin else User.objects.none(),
             "assignment_history": assignment_history,
             "calls": calls,
             "follow_ups": follow_ups,
@@ -1090,7 +1131,7 @@ def lead_assign_view(request, pk: int):
                 {
                     "active_nav": "leads",
                     "lead": Lead.objects.select_related("assigned_to", "created_by").get(pk=lead.pk),
-                    "active_employees": _active_employees(),
+                    "active_employees": _active_callers(),
                     "assignment_history": list(
                         LeadAssignmentHistory.objects.filter(lead=lead)
                         .select_related("previous_employee", "new_employee", "changed_by")
@@ -1830,8 +1871,8 @@ def _format_audio_duration(total_seconds: int | None) -> str:
 @crm_staff_required
 @require_GET_or_HEAD
 def call_list_view(request):
-    """GET /crm/calls/ — Read-only call history (Admin: org-wide; Manager: assigned callers only)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/calls/ — Read-only call history (Admin: org-wide; Manager: assigned callers + self)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     qs = Call.objects.select_related("lead", "recording")
     if scoped_ids is not None:
         qs = qs.filter(caller_id__in=scoped_ids)
@@ -1903,7 +1944,7 @@ def call_list_view(request):
         {
             "active_nav": "calls",
             "page_obj": page_obj,
-            "employees": _scoped_employees(request.user),
+            "employees": _scoped_activity_callers(request.user),
             "outcomes": CallOutcome.objects.order_by("display_order", "label", "id"),
             "filters": {
                 "employee_id": selected_employee_id,
@@ -1922,7 +1963,7 @@ def call_list_view(request):
 @require_GET_or_HEAD
 def call_detail_view(request, pk: int):
     """GET /crm/calls/<pk>/ — Read-only detail for a single historical call record."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    scoped_ids = _scoped_activity_ids(request.user)
     call_qs = Call.objects.select_related("lead", "outcome", "recording")
     if scoped_ids is not None:
         call_qs = call_qs.filter(caller_id__in=scoped_ids)
@@ -1959,8 +2000,8 @@ def call_detail_view(request, pk: int):
 @crm_staff_required
 @require_GET_or_HEAD
 def call_recording_stream_view(request, pk: int):
-    """GET /crm/calls/<pk>/recording/ — Authenticated audio stream / download (Manager: assigned callers only)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/calls/<pk>/recording/ — Authenticated audio stream / download (Manager: assigned callers + self)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     rec_qs = CallRecording.objects.select_related("call")
     if scoped_ids is not None:
         rec_qs = rec_qs.filter(call__caller_id__in=scoped_ids)
@@ -1972,8 +2013,8 @@ def call_recording_stream_view(request, pk: int):
 @crm_staff_required
 @require_GET_or_HEAD
 def recording_list_view(request):
-    """GET /crm/recordings/ — Call Recordings library & player (Admin: all; Manager: assigned callers only)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/recordings/ — Call Recordings library & player (Admin: all; Manager: assigned callers + self)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     qs = CallRecording.objects.select_related("call", "call__lead", "uploaded_by")
     if scoped_ids is not None:
         qs = qs.filter(call__caller_id__in=scoped_ids)
@@ -2155,8 +2196,8 @@ def call_outcome_update_view(request, pk: int):
 
 @crm_staff_required
 def followup_list_view(request):
-    """GET /crm/follow-ups/ — Follow-up list (Admin: org-wide; Manager: assigned callers only)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/follow-ups/ — Follow-up list (Admin: org-wide; Manager: assigned callers + self)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     period = resolve_kolkata_period()
     today_midnight = period["today_midnight"]
     tomorrow_midnight = period["tomorrow_midnight"]
@@ -2231,7 +2272,7 @@ def followup_list_view(request):
         {
             "active_nav": "followups",
             "page_obj": page_obj,
-            "employees": _scoped_employees(request.user),
+            "employees": _scoped_activity_callers(request.user),
             "followup_statuses": FollowUp.Status.choices,
             "today_midnight": today_midnight,
             "tomorrow_midnight": tomorrow_midnight,
@@ -2249,8 +2290,8 @@ def followup_list_view(request):
 
 @crm_staff_required
 def followup_detail_view(request, pk: int):
-    """GET /crm/follow-ups/<pk>/ — Follow-up detail (Admin: any + cancel; Manager: assigned callers only, read-only)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/follow-ups/<pk>/ — Follow-up detail (Admin: any + cancel; Manager: assigned callers + self, read-only)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     fu_qs = FollowUp.objects.select_related("lead", "owner", "call")
     if scoped_ids is not None:
         fu_qs = fu_qs.filter(owner_id__in=scoped_ids)
@@ -2329,8 +2370,8 @@ def followup_cancel_view(request, pk: int):
 
 @crm_staff_required
 def reports_hub_view(request):
-    """GET /crm/reports/ — Interactive reporting center (Admin: org-wide; Manager: assigned callers only)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/reports/ — Interactive reporting center (Admin: org-wide; Manager: assigned callers + self)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     report_type = (request.GET.get("report_type") or "employee_performance").strip()
     if report_type not in {"employee_performance", "calls", "leads", "followups"}:
         report_type = "employee_performance"
@@ -2388,7 +2429,7 @@ def reports_hub_view(request):
             "active_nav": "reports",
             "report_type": report_type,
             "period": period,
-            "employees": _scoped_employees(request.user),
+            "employees": _scoped_activity_callers(request.user),
             "outcomes": CallOutcome.objects.order_by("display_order", "label", "id"),
             "lead_statuses": Lead.Status.choices,
             "followup_statuses": FollowUp.Status.choices,
@@ -2404,8 +2445,8 @@ def reports_hub_view(request):
 
 @crm_staff_required
 def reports_export_view(request):
-    """GET /crm/reports/export/ — Download CSV or XLSX report (Manager: strictly scoped to assigned callers)."""
-    scoped_ids = _scoped_employee_ids(request.user)
+    """GET /crm/reports/export/ — Download CSV or XLSX report (Manager: strictly scoped to assigned callers + self)."""
+    scoped_ids = _scoped_activity_ids(request.user)
     allowed_fields = ReportExportFilterSerializer.allowed_fields
     unknown = set(request.GET) - allowed_fields
     if unknown:
@@ -2580,7 +2621,7 @@ def peer_appreciation_list_view(request):
             "current_cycle_month": current_cycle_month,
             "current_cycle_label": current_cycle_label,
             "available_months": available_months,
-            "employees": _all_employees(),
+            "employees": _all_callers(),
             "employee_aggregates": employee_aggregates,
             "page_obj": page_obj,
             "filter_error": filter_error,
@@ -2769,7 +2810,7 @@ def admission_list_view(request):
         build_caller_payout_breakdown,
     )
 
-    scoped_ids = _scoped_employee_ids(request.user)
+    scoped_ids = _scoped_activity_ids(request.user)
     qs, raw_filters, validated_filters, filter_error = _build_filtered_admissions_queryset(
         request,
         allowed_caller_ids=scoped_ids,
@@ -2786,7 +2827,7 @@ def admission_list_view(request):
             "page_obj": page_obj,
             "summary": summary,
             "caller_breakdown": caller_breakdown,
-            "employees": _scoped_employees(request.user),
+            "employees": _scoped_activity_callers(request.user),
             "status_choices": Admission.Status.choices,
             "payout_status_choices": Admission.PayoutStatus.choices,
             "source_type_choices": Admission.SourceType.choices,
@@ -2828,8 +2869,7 @@ def _lead_prefill_payload(leads_qs) -> dict:
             lead.assigned_to_id
             and lead.assigned_to is not None
             and lead.assigned_to.is_active
-            and not lead.assigned_to.is_superuser
-            and lead.assigned_to.role == User.Role.EMPLOYEE
+            and lead.assigned_to.is_caller
         ):
             assigned_id = lead.assigned_to_id
         payload[str(lead.pk)] = {
@@ -2924,12 +2964,11 @@ def admission_create_view(request):
                     selected_lead.assigned_to_id
                     and selected_lead.assigned_to is not None
                     and selected_lead.assigned_to.is_active
-                    and not selected_lead.assigned_to.is_superuser
-                    and selected_lead.assigned_to.role == User.Role.EMPLOYEE
+                    and selected_lead.assigned_to.is_caller
                 ):
                     initial["caller"] = selected_lead.assigned_to_id
         if caller_id_raw.isdigit() and "caller" not in initial:
-            caller_candidate = _active_employees().filter(pk=int(caller_id_raw)).first()
+            caller_candidate = _active_callers().filter(pk=int(caller_id_raw)).first()
             if caller_candidate is not None:
                 initial["caller"] = caller_candidate.pk
 
@@ -2952,10 +2991,10 @@ def admission_create_view(request):
 @crm_staff_required
 @require_GET_or_HEAD
 def admission_detail_view(request, pk: int):
-    """GET /crm/admissions/<pk>/ — Admission dossier (Admin: any + settlement; Manager: assigned callers only, read-only)."""
+    """GET /crm/admissions/<pk>/ — Admission dossier (Admin: any + settlement; Manager: assigned callers + self, read-only)."""
     from apps.admissions.models import Admission
 
-    scoped_ids = _scoped_employee_ids(request.user)
+    scoped_ids = _scoped_activity_ids(request.user)
     adm_qs = Admission.objects.select_related(
         "caller", "lead", "created_by", "paid_by", "cancelled_by"
     ).prefetch_related("events")
@@ -3261,7 +3300,7 @@ def recognition_list_view(request):
             "page_obj": page_obj,
             "summary": summary,
             "leaderboard": leaderboard,
-            "employees": _all_employees(),
+            "employees": _all_callers(),
             "award_type_choices": EmployeeReward.AwardType.choices,
             "category_choices": EmployeeReward.Category.choices,
             "filter_error": filter_error,

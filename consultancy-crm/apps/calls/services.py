@@ -148,12 +148,8 @@ def submit_call(
             locked_caller = User.objects.select_for_update().get(pk=caller.pk)
         except User.DoesNotExist:
             raise PermissionDenied("An active employee account is required.") from None
-        if (
-            not locked_caller.is_active
-            or locked_caller.role != User.Role.EMPLOYEE
-            or locked_caller.is_superuser
-        ):
-            raise PermissionDenied("An active employee account is required.")
+        if not locked_caller.is_active or not locked_caller.is_caller:
+            raise PermissionDenied("An active caller account is required.")
 
         outcome = (
             CallOutcome.objects.select_for_update()

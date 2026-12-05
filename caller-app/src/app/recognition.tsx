@@ -327,6 +327,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerCenter: {
       flex: 1,
+      minWidth: 0,
       marginLeft: 10,
     },
     headerTitle: {
@@ -453,8 +454,10 @@ const createStyles = (colors: AppColors) =>
     },
     sectionHeader: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
       marginBottom: 10,
     },
     sectionTitle: {
@@ -491,6 +494,7 @@ const createStyles = (colors: AppColors) =>
     },
     rewardTitleCol: {
       flex: 1,
+      minWidth: 0,
     },
     rewardTitle: {
       fontSize: 15.5,
@@ -506,6 +510,8 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'flex-end',
+      flexShrink: 0,
+      maxWidth: '48%',
       gap: 6,
     },
     starPill: {
@@ -543,8 +549,10 @@ const createStyles = (colors: AppColors) =>
     },
     rewardFooter: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
       paddingTop: 8,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.border,

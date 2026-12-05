@@ -694,6 +694,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerTitleCol: {
       flex: 1,
+      minWidth: 0,
       alignItems: 'center',
       paddingHorizontal: 10,
     },
@@ -738,6 +739,7 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.primaryDark,
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     heroAvatarText: {
       fontSize: 17,
@@ -746,6 +748,7 @@ const createStyles = (colors: AppColors) =>
     },
     heroTitleCol: {
       flex: 1,
+      minWidth: 0,
     },
     leadName: {
       fontSize: 19,
@@ -787,7 +790,9 @@ const createStyles = (colors: AppColors) =>
     },
     activityStripItem: {
       flex: 1,
+      minWidth: 0,
       alignItems: 'center',
+      paddingHorizontal: 4,
     },
     activityStripDivider: {
       width: 1,
@@ -837,14 +842,17 @@ const createStyles = (colors: AppColors) =>
     },
     workflowActionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 10,
       marginTop: 2,
     },
     workflowPrimaryBtn: {
       flex: 1,
+      minWidth: 132,
       backgroundColor: colors.primary,
       borderRadius: 12,
       paddingVertical: 12,
+      paddingHorizontal: 10,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -852,14 +860,17 @@ const createStyles = (colors: AppColors) =>
       color: colors.onPrimary,
       fontSize: 13.5,
       fontWeight: '700',
+      textAlign: 'center',
     },
     workflowSecondaryBtn: {
       flex: 1,
+      minWidth: 132,
       backgroundColor: colors.background,
       borderWidth: 1,
       borderColor: colors.border,
       borderRadius: 12,
       paddingVertical: 12,
+      paddingHorizontal: 10,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -867,6 +878,7 @@ const createStyles = (colors: AppColors) =>
       color: colors.text,
       fontSize: 13.5,
       fontWeight: '700',
+      textAlign: 'center',
     },
     sectionCard: {
       backgroundColor: colors.surface,
@@ -881,9 +893,12 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 8,
       marginBottom: 8,
     },
     sectionTitle: {
+      flex: 1,
+      minWidth: 0,
       fontSize: 15,
       fontWeight: '700',
       color: colors.text,
@@ -893,6 +908,7 @@ const createStyles = (colors: AppColors) =>
       fontSize: 13,
       fontWeight: '700',
       color: colors.primary,
+      flexShrink: 0,
     },
     emptySectionText: {
       fontSize: 13.5,
@@ -923,6 +939,7 @@ const createStyles = (colors: AppColors) =>
     },
     subCardActions: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 8,
       marginTop: 10,
     },
@@ -957,6 +974,8 @@ const createStyles = (colors: AppColors) =>
       gap: 8,
     },
     callOutcomeText: {
+      flex: 1,
+      minWidth: 0,
       fontSize: 14,
       fontWeight: '700',
       color: colors.primary,
@@ -966,6 +985,7 @@ const createStyles = (colors: AppColors) =>
       fontWeight: '700',
       color: colors.secondary,
       fontVariant: ['tabular-nums'],
+      flexShrink: 0,
     },
     callDateText: {
       fontSize: 12,
@@ -999,6 +1019,8 @@ const createStyles = (colors: AppColors) =>
     },
     errorActionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
       gap: 10,
       marginTop: 18,
     },

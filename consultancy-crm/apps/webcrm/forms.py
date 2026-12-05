@@ -204,10 +204,14 @@ class LeadForm(forms.Form):
             self.fields.pop("assignment_reason", None)
         else:
             self.fields["assigned_to"].queryset = User.objects.filter(
-                role=User.Role.EMPLOYEE,
+                role__in=User.CALLER_ROLES,
                 is_active=True,
                 is_superuser=False,
-            ).order_by("username")
+            ).order_by("role", "username")
+            self.fields["assigned_to"].label_from_instance = (
+                lambda u: f"{(u.get_full_name() or '').strip() or u.username} (@{u.username})"
+                + (" [Manager]" if u.is_manager else "")
+            )
 
 
 class LeadImportUploadForm(forms.Form):
@@ -403,12 +407,13 @@ class AdmissionForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields["source_type"].choices = Admission.SourceType.choices
         self.fields["caller"].queryset = User.objects.filter(
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_active=True,
             is_superuser=False,
         ).order_by("first_name", "last_name", "username")
         self.fields["caller"].label_from_instance = (
             lambda u: f"{(u.get_full_name() or '').strip() or u.username} (@{u.username})"
+            + (" [Manager]" if u.is_manager else "")
         )
 
         if is_edit:
@@ -526,12 +531,13 @@ class EmployeeRewardForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields["category"].choices = EmployeeReward.Category.choices
         self.fields["employee"].queryset = User.objects.filter(
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_active=True,
             is_superuser=False,
         ).order_by("first_name", "last_name", "username")
         self.fields["employee"].label_from_instance = (
             lambda u: f"{(u.get_full_name() or '').strip() or u.username} (@{u.username})"
+            + (" [Manager]" if u.is_manager else "")
         )
 
     def clean(self):

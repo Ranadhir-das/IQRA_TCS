@@ -12,7 +12,7 @@ from apps.leads.services import EMPLOYEE_MUTABLE_LEAD_FIELDS, set_lead_assignmen
 class AdminLeadSerializer(serializers.ModelSerializer):
     assigned_to = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.filter(
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_active=True,
             is_superuser=False,
         ),
@@ -321,7 +321,7 @@ class BulkLeadAssignmentSerializer(serializers.Serializer):
     )
     employee_id = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.filter(
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_active=True,
             is_superuser=False,
         ),

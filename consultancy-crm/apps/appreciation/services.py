@@ -46,21 +46,21 @@ def format_appreciation_month_label(month_str: str) -> str:
 
 
 def is_eligible_appreciation_user(user) -> bool:
-    """Return True only for active, non-superuser EMPLOYEE accounts."""
+    """Return True for active, non-superuser calling accounts (EMPLOYEE or MANAGER)."""
     return bool(
         user
         and getattr(user, "is_authenticated", False)
         and getattr(user, "is_active", False)
-        and getattr(user, "role", None) == User.Role.EMPLOYEE
+        and getattr(user, "role", None) in User.CALLER_ROLES
         and not getattr(user, "is_superuser", False)
     )
 
 
 def get_eligible_peer_queryset(reviewer: User):
-    """Return active non-superuser EMPLOYEE peers excluding the reviewer in stable order."""
+    """Return active non-superuser caller peers excluding the reviewer in stable order."""
     return (
         User.objects.filter(
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_active=True,
             is_superuser=False,
         )

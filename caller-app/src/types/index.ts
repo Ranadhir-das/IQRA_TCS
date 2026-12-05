@@ -3,7 +3,7 @@
  * Aligned with `/Users/apple/Projects/iqra-tcs/consultancy-crm` (`/api/v1/`).
  */
 
-export type UserRole = 'ADMIN' | 'EMPLOYEE';
+export type UserRole = 'ADMIN' | 'MANAGER' | 'EMPLOYEE';
 
 /**
  * Subset of user fields returned inside `POST /api/v1/auth/login/` response.

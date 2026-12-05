@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'expo-router';
 import {
   ActivityIndicator,
+  InteractionManager,
   Modal,
   Pressable,
   StyleSheet,
@@ -13,6 +14,7 @@ import { useAppStyles, useAppTheme } from '../context/AppThemeContext.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useAutoDialer } from '../context/AutoDialerContext.tsx';
 import { ApiError } from '../services/api.ts';
+import { isCallerRole } from '../services/auth.ts';
 import {
   DEFAULT_PEER_SCORE,
   fetchPeerAppreciationStatus,
@@ -53,7 +55,7 @@ export function PeerAppreciationModal() {
   const isEligibleEmployee =
     authStatus === 'authenticated' &&
     Boolean(user) &&
-    user?.role === 'EMPLOYEE' &&
+    isCallerRole(user?.role) &&
     user?.is_active === true;
 
   const refreshStatus = useCallback(async () => {
@@ -80,7 +82,16 @@ export function PeerAppreciationModal() {
       checkedForUserRef.current = user.id;
       setJustFinishedAll(false);
       setDismissedAfterCompletion(false);
-      void refreshStatus();
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const interactionTask = InteractionManager.runAfterInteractions(() => {
+        timeoutId = setTimeout(() => {
+          void refreshStatus();
+        }, 900);
+      });
+      return () => {
+        interactionTask.cancel();
+        if (timeoutId) clearTimeout(timeoutId);
+      };
     }
   }, [isEligibleEmployee, user?.id, refreshStatus]);
 
@@ -323,6 +334,8 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 8,
       marginBottom: 10,
     },
     cyclePill: {
@@ -380,6 +393,7 @@ const createStyles = (colors: AppColors) =>
     },
     peerTextCol: {
       flex: 1,
+      minWidth: 0,
     },
     peerName: {
       fontSize: 16.5,
@@ -405,15 +419,15 @@ const createStyles = (colors: AppColors) =>
     scoreGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 8,
+      gap: 6,
       justifyContent: 'space-between',
       marginBottom: 16,
     },
     scorePill: {
       width: '18%',
-      minWidth: 52,
-      paddingVertical: 11,
-      borderRadius: 12,
+      minWidth: 42,
+      paddingVertical: 10,
+      borderRadius: 11,
       backgroundColor: colors.background,
       borderWidth: 1,
       borderColor: colors.border,

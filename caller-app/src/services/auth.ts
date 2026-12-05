@@ -20,23 +20,40 @@ import {
 import { clearLeadPhoneCache } from './followUps.ts';
 
 export const NON_EMPLOYEE_ROLE_MESSAGE =
-  'This mobile application is for IQRA TCS calling employees only. Administrators should sign in to the web CRM.';
+  'This mobile application is for IQRA TCS callers (employees and managers). Administrators should sign in to the web CRM.';
 export const INACTIVE_ACCOUNT_MESSAGE =
-  'This employee account is inactive. Please contact your administrator.';
+  'This account is inactive. Please contact your administrator.';
 
 /**
- * Verifies that the authenticated user is an active EMPLOYEE (`role === 'EMPLOYEE' && is_active === true`).
+ * Returns true if the role is permitted to use the mobile calling workspace.
+ */
+export function isCallerRole(role: string | null | undefined): boolean {
+  return role === 'EMPLOYEE' || role === 'MANAGER';
+}
+
+/**
+ * Returns a clean human-readable display label for a caller role.
+ */
+export function formatRoleDisplay(role: string | null | undefined): string {
+  if (role === 'MANAGER') return 'Manager';
+  if (role === 'EMPLOYEE') return 'Employee';
+  if (role === 'ADMIN') return 'Admin';
+  return 'Caller';
+}
+
+/**
+ * Verifies that the authenticated user is an active caller (`EMPLOYEE` or `MANAGER`) with `is_active === true`.
  */
 export function assertActiveEmployeeUser(
   user: Pick<LoginUserSummary | UserProfile, 'role' | 'is_active'> | null | undefined
 ): void {
   if (!user) {
-    throw new ApiError('Unable to verify employee account details.', 401);
+    throw new ApiError('Unable to verify account details.', 401);
   }
   if (!user.is_active) {
     throw new ApiError(INACTIVE_ACCOUNT_MESSAGE, 403);
   }
-  if (user.role !== 'EMPLOYEE') {
+  if (!isCallerRole(user.role)) {
     throw new ApiError(NON_EMPLOYEE_ROLE_MESSAGE, 403);
   }
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  InteractionManager,
   Modal,
   Platform,
   Pressable,
@@ -47,7 +48,12 @@ export function AppUpdateModal() {
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
-    void checkForAppUpdate({ silent: true });
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const interactionTask = InteractionManager.runAfterInteractions(() => {
+      timeoutId = setTimeout(() => {
+        void checkForAppUpdate({ silent: true });
+      }, 1200);
+    });
 
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
@@ -57,6 +63,8 @@ export function AppUpdateModal() {
       }
     });
     return () => {
+      interactionTask.cancel();
+      if (timeoutId) clearTimeout(timeoutId);
       sub.remove();
     };
   }, []);
@@ -306,6 +314,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerTextCol: {
       flex: 1,
+      minWidth: 0,
       gap: 4,
     },
     badgePill: {
@@ -338,6 +347,7 @@ const createStyles = (colors: AppColors) =>
     },
     versionCompareStrip: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       backgroundColor: colors.surfaceMuted,
@@ -409,8 +419,10 @@ const createStyles = (colors: AppColors) =>
     },
     progressTopRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
     },
     progressTitle: {
       fontSize: 13,

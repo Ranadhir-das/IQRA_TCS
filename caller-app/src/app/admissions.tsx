@@ -278,6 +278,10 @@ export default function EmployeeAdmissionsScreen() {
         data={admissions}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderAdmissionCard}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        removeClippedSubviews
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -488,6 +492,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerCenter: {
       flex: 1,
+      minWidth: 0,
       marginLeft: 10,
     },
     headerTitle: {
@@ -593,7 +598,9 @@ const createStyles = (colors: AppColors) =>
     },
     filterChip: {
       flex: 1,
+      minWidth: 0,
       paddingVertical: 8,
+      paddingHorizontal: 4,
       borderRadius: 9,
       alignItems: 'center',
     },
@@ -627,8 +634,10 @@ const createStyles = (colors: AppColors) =>
     },
     listHeaderMeta: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
       marginBottom: 10,
     },
     listSectionTitle: {
@@ -675,6 +684,7 @@ const createStyles = (colors: AppColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       marginRight: 10,
+      flexShrink: 0,
     },
     studentAvatarText: {
       fontSize: 14,
@@ -683,6 +693,7 @@ const createStyles = (colors: AppColors) =>
     },
     studentMainCol: {
       flex: 1,
+      minWidth: 0,
       marginRight: 8,
     },
     studentName: {
@@ -698,6 +709,7 @@ const createStyles = (colors: AppColors) =>
     amountBadgeCol: {
       alignItems: 'flex-end',
       gap: 4,
+      flexShrink: 0,
     },
     amountText: {
       fontSize: 16.5,
@@ -780,8 +792,10 @@ const createStyles = (colors: AppColors) =>
     },
     cardFooter: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 8,
       paddingTop: 8,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.border,
@@ -790,11 +804,13 @@ const createStyles = (colors: AppColors) =>
       fontSize: 11.5,
       color: colors.muted,
       flex: 1,
+      minWidth: 0,
     },
     footerLinkText: {
       fontSize: 12,
       fontWeight: '700',
       color: colors.primary,
+      flexShrink: 0,
     },
     emptyCard: {
       backgroundColor: colors.surface,

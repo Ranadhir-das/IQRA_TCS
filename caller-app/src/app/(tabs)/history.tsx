@@ -73,7 +73,9 @@ export default function MyCallHistoryScreen() {
       }
 
       if (mode === 'initial') {
-        setLoading(true);
+        if (lastLoadedAtRef.current === 0 || lastOutcomeRef.current !== outcomeFilter) {
+          setLoading(true);
+        }
         setError(null);
       } else if (mode === 'refresh') {
         setRefreshing(true);
@@ -103,6 +105,8 @@ export default function MyCallHistoryScreen() {
 
         if (controller.signal.aborted) return;
 
+        lastLoadedAtRef.current = Date.now();
+        lastOutcomeRef.current = outcomeFilter;
         setTotalCount(response.count);
         if (summary) {
           setTalkTimeSeconds(summary.calls.total_talk_time_seconds);
@@ -147,9 +151,19 @@ export default function MyCallHistoryScreen() {
     [selectedOutcomeCode]
   );
 
+  const lastLoadedAtRef = useRef(0);
+  const lastOutcomeRef = useRef<string | null>(null);
+
   useFocusEffect(
     useCallback(() => {
-      void loadPage(1, 'initial', selectedOutcomeCode);
+      const now = Date.now();
+      const isFreshSameOutcome =
+        lastOutcomeRef.current === selectedOutcomeCode &&
+        lastLoadedAtRef.current > 0 &&
+        now - lastLoadedAtRef.current < 15_000;
+      if (!isFreshSameOutcome) {
+        void loadPage(1, 'initial', selectedOutcomeCode);
+      }
       return () => {
         activeControllerRef.current?.abort();
       };
@@ -355,20 +369,58 @@ export default function MyCallHistoryScreen() {
           {calls.length > 0 ? (
             <View style={styles.summaryStrip}>
               <View style={styles.summaryTile}>
-                <Text style={styles.summaryValue}>{totalCount}</Text>
-                <Text style={styles.summaryLabel}>Total Logged</Text>
+                <Text
+                  style={styles.summaryValue}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  {totalCount}
+                </Text>
+                <Text
+                  style={styles.summaryLabel}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  Total Logged
+                </Text>
               </View>
               <View style={styles.summaryTile}>
-                <Text style={[styles.summaryValue, { color: colors.primary }]}>
+                <Text
+                  style={[styles.summaryValue, { color: colors.primary }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
                   {formatDurationSeconds(talkTimeSeconds)}
                 </Text>
-                <Text style={styles.summaryLabel}>Talk Time</Text>
+                <Text
+                  style={styles.summaryLabel}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  Talk Time
+                </Text>
               </View>
               <View style={styles.summaryTile}>
-                <Text style={[styles.summaryValue, { color: colors.success }]}>
+                <Text
+                  style={[styles.summaryValue, { color: colors.success }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
                   {formatDurationSeconds(avgDurationSeconds)}
                 </Text>
-                <Text style={styles.summaryLabel}>Avg Duration</Text>
+                <Text
+                  style={styles.summaryLabel}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  Avg Duration
+                </Text>
               </View>
             </View>
           ) : null}
@@ -453,6 +505,10 @@ export default function MyCallHistoryScreen() {
           data={calls}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderCallItem}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews
           contentContainerStyle={[
             calls.length === 0 ? styles.emptyListContent : styles.listContent,
             {
@@ -528,8 +584,10 @@ const createStyles = (colors: AppColors) =>
     },
     titleRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 8,
       marginBottom: 10,
     },
     screenTitle: {
@@ -563,10 +621,11 @@ const createStyles = (colors: AppColors) =>
     },
     summaryTile: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.surface,
       borderRadius: 12,
       paddingVertical: 8,
-      paddingHorizontal: 8,
+      paddingHorizontal: 6,
       alignItems: 'center',
       borderWidth: 1,
       borderColor: colors.border,
@@ -647,6 +706,7 @@ const createStyles = (colors: AppColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       marginTop: 1,
+      flexShrink: 0,
     },
     avatarBadgeText: {
       fontSize: 13.5,
@@ -655,6 +715,7 @@ const createStyles = (colors: AppColors) =>
     },
     leadInfoCol: {
       flex: 1,
+      minWidth: 0,
     },
     leadName: {
       fontSize: 16,
@@ -670,6 +731,7 @@ const createStyles = (colors: AppColors) =>
       paddingVertical: 4,
       borderRadius: 999,
       maxWidth: '48%',
+      flexShrink: 0,
     },
     outcomeDot: {
       width: 6,
@@ -684,10 +746,11 @@ const createStyles = (colors: AppColors) =>
     },
     metaRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginTop: 10,
-      gap: 10,
+      gap: 8,
     },
     metaText: {
       fontSize: 12.5,
@@ -703,6 +766,7 @@ const createStyles = (colors: AppColors) =>
     },
     metaBadgesRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 6,
     },
@@ -719,7 +783,9 @@ const createStyles = (colors: AppColors) =>
     },
     headerActionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
+      flexShrink: 0,
       gap: 6,
     },
     attachAudioText: {
@@ -745,8 +811,10 @@ const createStyles = (colors: AppColors) =>
     },
     cardFooterRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 8,
       paddingHorizontal: 15,
       paddingVertical: 10,
       backgroundColor: colors.surfaceMuted,

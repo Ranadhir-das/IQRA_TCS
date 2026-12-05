@@ -45,13 +45,13 @@ def _validate_admin_actor(actor: User) -> User:
 
 def _validate_target_employee(employee: User | int | None) -> User:
     if employee is None:
-        raise ValidationError({"employee": "Please select an employee."})
+        raise ValidationError({"employee": "Please select a caller."})
     emp_pk = employee.pk if isinstance(employee, User) else int(employee)
     locked_emp = (
         User.objects.select_for_update()
         .filter(
             pk=emp_pk,
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_active=True,
             is_superuser=False,
         )
@@ -59,7 +59,7 @@ def _validate_target_employee(employee: User | int | None) -> User:
     )
     if locked_emp is None:
         raise ValidationError(
-            {"employee": "Stars and points can only be awarded to active, non-superuser employees."}
+            {"employee": "Stars and points can only be awarded to active, non-superuser employees or managers."}
         )
     return locked_emp
 

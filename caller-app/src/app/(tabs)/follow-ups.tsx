@@ -115,6 +115,9 @@ export default function MyFollowUpsScreen() {
   const [cancelReason, setCancelReason] = useState('');
 
   const activeControllerRef = useRef<AbortController | null>(null);
+  const lastFetchedAtRef = useRef(0);
+  const lastBucketRef = useRef<FollowUpBucketFilter | null>(null);
+  const hasLoadedOnceRef = useRef(false);
 
   const loadSummaryCounts = useCallback(async () => {
     try {
@@ -145,7 +148,9 @@ export default function MyFollowUpsScreen() {
       }
 
       if (mode === 'initial') {
-        setLoading(true);
+        if (!hasLoadedOnceRef.current || lastBucketRef.current !== selectedBucket) {
+          setLoading(true);
+        }
         setError(null);
       } else if (mode === 'refresh') {
         setRefreshing(true);
@@ -160,6 +165,10 @@ export default function MyFollowUpsScreen() {
           { signal: controller.signal, enrichLeadPhones: true }
         );
         if (controller.signal.aborted) return;
+
+        hasLoadedOnceRef.current = true;
+        lastFetchedAtRef.current = Date.now();
+        lastBucketRef.current = selectedBucket;
 
         setTotalCount(response.count);
         setHasNextPage(Boolean(response.next));
@@ -203,8 +212,15 @@ export default function MyFollowUpsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadSummaryCounts();
-      void loadPage(1, 'initial', bucket);
+      const now = Date.now();
+      const isFreshSameBucket =
+        lastBucketRef.current === bucket &&
+        lastFetchedAtRef.current > 0 &&
+        now - lastFetchedAtRef.current < 15_000;
+      if (!isFreshSameBucket) {
+        void loadSummaryCounts();
+        void loadPage(1, 'initial', bucket);
+      }
       return () => {
         activeControllerRef.current?.abort();
       };
@@ -514,7 +530,12 @@ export default function MyFollowUpsScreen() {
               <Text style={[styles.summaryNumber, { color: colors.danger }]}>
                 {summaryCounts.overdue}
               </Text>
-              <Text style={styles.summaryLabel} numberOfLines={1}>
+              <Text
+                style={styles.summaryLabel}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Overdue
               </Text>
             </Pressable>
@@ -530,7 +551,12 @@ export default function MyFollowUpsScreen() {
               <Text style={[styles.summaryNumber, { color: colors.warning }]}>
                 {summaryCounts.today}
               </Text>
-              <Text style={styles.summaryLabel} numberOfLines={1}>
+              <Text
+                style={styles.summaryLabel}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Today
               </Text>
             </Pressable>
@@ -546,7 +572,12 @@ export default function MyFollowUpsScreen() {
               <Text style={[styles.summaryNumber, { color: colors.primary }]}>
                 {summaryCounts.upcoming}
               </Text>
-              <Text style={styles.summaryLabel} numberOfLines={1}>
+              <Text
+                style={styles.summaryLabel}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Upcoming
               </Text>
             </Pressable>
@@ -560,7 +591,12 @@ export default function MyFollowUpsScreen() {
               ]}
             >
               <Text style={styles.summaryNumber}>{summaryCounts.pending}</Text>
-              <Text style={styles.summaryLabel} numberOfLines={1}>
+              <Text
+                style={styles.summaryLabel}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 All Pending
               </Text>
             </Pressable>
@@ -643,6 +679,10 @@ export default function MyFollowUpsScreen() {
           data={items}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderFollowUpItem}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews
           contentContainerStyle={[
             items.length === 0 ? styles.emptyListContent : styles.listContent,
             {
@@ -765,14 +805,17 @@ const createStyles = (colors: AppColors) =>
     },
     titleRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'baseline',
       justifyContent: 'space-between',
+      gap: 8,
       marginBottom: 12,
     },
     screenTitle: {
       fontSize: 22,
       fontWeight: '800',
       color: colors.text,
+      flexShrink: 1,
     },
     screenTitleCompact: {
       fontSize: 19,
@@ -790,10 +833,11 @@ const createStyles = (colors: AppColors) =>
     },
     summaryTile: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.surface,
       borderRadius: 12,
       paddingVertical: 10,
-      paddingHorizontal: 6,
+      paddingHorizontal: 5,
       alignItems: 'center',
       borderWidth: 1,
       borderColor: colors.border,
@@ -865,6 +909,7 @@ const createStyles = (colors: AppColors) =>
     },
     cardInner: {
       flex: 1,
+      minWidth: 0,
       padding: 15,
     },
     cardHeaderRow: {
@@ -881,6 +926,7 @@ const createStyles = (colors: AppColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       marginTop: 1,
+      flexShrink: 0,
     },
     avatarBadgeText: {
       fontSize: 13.5,
@@ -906,6 +952,7 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 9,
       paddingVertical: 4,
       borderRadius: 999,
+      flexShrink: 0,
     },
     statusDot: {
       width: 5.5,
@@ -927,12 +974,14 @@ const createStyles = (colors: AppColors) =>
     },
     schedulePill: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 6,
       backgroundColor: colors.surfaceMuted,
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: 8,
+      maxWidth: '100%',
     },
     scheduleLabel: {
       fontSize: 12,

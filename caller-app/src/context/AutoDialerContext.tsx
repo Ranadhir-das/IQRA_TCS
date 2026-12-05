@@ -10,6 +10,7 @@ import React, {
 import { router, usePathname } from 'expo-router';
 import { AppState, type AppStateStatus } from 'react-native';
 import type { NativeCallState } from '../../modules/callstate/src/Callstate.types.ts';
+import { isCallerRole } from '../services/auth.ts';
 import {
   type CountdownAttemptState,
   DEFAULT_COUNTDOWN_SECONDS,
@@ -145,9 +146,18 @@ function navigateToOutcomeScreenForDraft(
   });
 }
 
+function AutoDialerPathnameSync({
+  pathnameRef,
+}: {
+  pathnameRef: React.MutableRefObject<string>;
+}) {
+  const pathname = usePathname();
+  pathnameRef.current = pathname;
+  return null;
+}
+
 export function AutoDialerProvider({ children }: { children: React.ReactNode }) {
   const { status: authStatus, user } = useAuth();
-  const pathname = usePathname();
 
   const [session, setSession] = useState<AutoDialerSessionState | null>(null);
   const [leadsById, setLeadsById] = useState<Record<number, EmployeeLead>>({});
@@ -170,15 +180,14 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const callLaunchLockRef = useRef(false);
 
-  const pathnameRef = useRef<string>(pathname);
-  pathnameRef.current = pathname;
+  const pathnameRef = useRef<string>('/');
 
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
 
   const isEmployeeAuthenticated =
     authStatus === 'authenticated' &&
     Boolean(user) &&
-    user?.role === 'EMPLOYEE' &&
+    isCallerRole(user?.role) &&
     user?.is_active === true;
 
   const clearCountdownTimer = useCallback(() => {
@@ -802,6 +811,7 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
 
   return (
     <AutoDialerContext.Provider value={value}>
+      <AutoDialerPathnameSync pathnameRef={pathnameRef} />
       {children}
     </AutoDialerContext.Provider>
   );

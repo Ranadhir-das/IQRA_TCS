@@ -70,13 +70,13 @@ def _validate_admin_actor(actor: User) -> User:
 
 def _validate_active_caller(caller: User | int | None) -> User:
     if caller is None:
-        raise ValidationError({"caller": "Please select the credited calling employee."})
+        raise ValidationError({"caller": "Please select the credited caller."})
     caller_pk = caller.pk if isinstance(caller, User) else caller
     locked_caller = (
         User.objects.select_for_update()
         .filter(
             pk=caller_pk,
-            role=User.Role.EMPLOYEE,
+            role__in=User.CALLER_ROLES,
             is_active=True,
             is_superuser=False,
         )
@@ -84,7 +84,7 @@ def _validate_active_caller(caller: User | int | None) -> User:
     )
     if locked_caller is None:
         raise ValidationError(
-            {"caller": "Credited caller must be an active, non-superuser employee."}
+            {"caller": "Credited caller must be an active, non-superuser employee or manager."}
         )
     return locked_caller
 

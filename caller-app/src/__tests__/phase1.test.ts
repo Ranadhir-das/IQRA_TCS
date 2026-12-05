@@ -314,6 +314,49 @@ describe('Phase 1 — Authentication, Role Enforcement & Single-Flight Refresh',
     assert.equal(calls[1].authHeader, 'Bearer access-token-1');
   });
 
+  it('authenticates an active MANAGER so managers can also call from the mobile app with the same credentials', async () => {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login/')) {
+        return jsonResponse({
+          access: 'mgr-access-token',
+          refresh: 'mgr-refresh-token',
+          user: {
+            id: 14,
+            username: 'manager01',
+            email: 'manager01@iqracentral.com',
+            full_name: 'Priya Manager',
+            role: 'MANAGER',
+            is_active: true,
+          },
+        });
+      }
+      if (url.endsWith('/auth/me/')) {
+        return jsonResponse({
+          id: 14,
+          username: 'manager01',
+          email: 'manager01@iqracentral.com',
+          first_name: 'Priya',
+          last_name: 'Manager',
+          full_name: 'Priya Manager',
+          role: 'MANAGER',
+          phone: '+919876500000',
+          designation: 'Team Manager',
+          is_active: true,
+          date_joined: '2026-01-10T09:00:00Z',
+          last_login: '2026-02-01T10:00:00Z',
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const profile = await loginEmployee('manager01', 'MgrPass#1234');
+    assert.equal(profile.username, 'manager01');
+    assert.equal(profile.role, 'MANAGER');
+    assert.equal(getAccessToken(), 'mgr-access-token');
+    assert.equal(await getStoredRefreshToken(), 'mgr-refresh-token');
+  });
+
   it('rejects ADMIN users from signing into the employee caller app and revokes their token', async () => {
     let logoutCalled = false;
 

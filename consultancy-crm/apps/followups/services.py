@@ -174,13 +174,9 @@ def _lock_active_employee(employee_id):
     try:
         employee = User.objects.select_for_update().get(pk=employee_id)
     except User.DoesNotExist:
-        raise PermissionDenied("An active employee account is required.") from None
-    if (
-        not employee.is_active
-        or employee.role != User.Role.EMPLOYEE
-        or employee.is_superuser
-    ):
-        raise PermissionDenied("An active employee account is required.")
+        raise PermissionDenied("An active caller account is required.") from None
+    if not employee.is_active or not employee.is_caller:
+        raise PermissionDenied("An active caller account is required.")
     return employee
 
 
@@ -520,8 +516,7 @@ def cancel_follow_up(*, follow_up_id, actor, reason=""):
 
     is_admin = current_actor.is_admin
     is_owner_employee = (
-        current_actor.role == User.Role.EMPLOYEE
-        and not current_actor.is_superuser
+        current_actor.is_caller
         and follow_up.owner_id == current_actor.pk
     )
     if not is_admin and not is_owner_employee:

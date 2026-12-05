@@ -4,9 +4,9 @@ from apps.accounts.models import User
 
 
 class IsCallSubmitter(BasePermission):
-    """Allow active, ordinary employee accounts to submit calls."""
+    """Allow active, non-superuser caller accounts (EMPLOYEE or MANAGER) to submit calls."""
 
-    message = "Call submission requires an active employee account."
+    message = "Call submission requires an active caller account."
 
     def has_permission(self, request, view):
         user = request.user
@@ -14,15 +14,14 @@ class IsCallSubmitter(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and user.role == User.Role.EMPLOYEE
-            and not user.is_superuser
+            and user.is_caller
         )
 
 
 class IsActiveCallHistoryUser(BasePermission):
-    """Allow active employees and administrators to view call history."""
+    """Allow active callers (EMPLOYEE or MANAGER) and administrators to view call history."""
 
-    message = "An active employee or administrator account is required."
+    message = "An active caller or administrator account is required."
 
     def has_permission(self, request, view):
         user = request.user
@@ -30,10 +29,7 @@ class IsActiveCallHistoryUser(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and (
-                user.is_admin
-                or (user.role == User.Role.EMPLOYEE and not user.is_superuser)
-            )
+            and (user.is_admin or user.is_caller)
         )
 
 

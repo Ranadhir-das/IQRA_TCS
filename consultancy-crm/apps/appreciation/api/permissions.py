@@ -4,9 +4,9 @@ from apps.accounts.models import User
 
 
 class IsActiveAppreciationEmployee(BasePermission):
-    """Allow active, non-superuser EMPLOYEE accounts only."""
+    """Allow active, non-superuser caller accounts (EMPLOYEE or MANAGER)."""
 
-    message = "Peer appreciation requires an active employee account."
+    message = "Peer appreciation requires an active caller account."
 
     def has_permission(self, request, view):
         user = request.user
@@ -14,8 +14,7 @@ class IsActiveAppreciationEmployee(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and user.role == User.Role.EMPLOYEE
-            and not user.is_superuser
+            and user.is_caller
         )
 
 

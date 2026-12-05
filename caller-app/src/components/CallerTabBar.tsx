@@ -22,7 +22,7 @@ const TAB_ICONS: Record<string, ImageSourcePropType> = {
   more: require('../../assets/images/tab-icons/more.png'),
 };
 
-function TabIcon({
+const TabIcon = React.memo(function TabIcon({
   name,
   color,
   showLiveDot = false,
@@ -55,14 +55,14 @@ function TabIcon({
       ) : null}
     </View>
   );
-}
+});
 
 /**
  * Theme-integrated floating bottom navigation dock for IQRA TCS.
  * Uses concentric nested radii (28px outer dock -> 22px inner active pill),
  * uniform 5-column justification, and adapts seamlessly to Light and Dark themes.
  */
-export function CallerTabBar({
+export const CallerTabBar = React.memo(function CallerTabBar({
   state,
   descriptors,
   navigation,
@@ -188,7 +188,7 @@ export function CallerTabBar({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   footer: {
@@ -200,7 +200,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 999,
-    elevation: 18,
+    elevation: 8,
   },
   bar: {
     width: '100%',
@@ -212,10 +212,10 @@ const styles = StyleSheet.create({
     padding: 6,
     gap: 4,
     borderWidth: 1,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.14,
-    shadowRadius: 16,
-    elevation: 14,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    elevation: 6,
   },
   tab: {
     flex: 1,

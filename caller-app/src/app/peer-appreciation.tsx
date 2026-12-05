@@ -342,6 +342,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerCenter: {
       flex: 1,
+      minWidth: 0,
       alignItems: 'center',
       paddingHorizontal: 10,
     },
@@ -377,6 +378,7 @@ const createStyles = (colors: AppColors) =>
     },
     cardHeaderRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
@@ -386,6 +388,7 @@ const createStyles = (colors: AppColors) =>
       fontWeight: '700',
       color: colors.text,
       flex: 1,
+      minWidth: 0,
     },
     cardHint: {
       fontSize: 12.5,
@@ -411,10 +414,11 @@ const createStyles = (colors: AppColors) =>
     },
     aggregateBox: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.background,
       borderRadius: 12,
       paddingVertical: 14,
-      paddingHorizontal: 12,
+      paddingHorizontal: 10,
       alignItems: 'center',
       borderWidth: 1,
       borderColor: colors.border,
@@ -478,13 +482,13 @@ const createStyles = (colors: AppColors) =>
     scoreGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 8,
+      gap: 6,
       justifyContent: 'space-between',
       marginBottom: 14,
     },
     scorePill: {
       width: '18%',
-      minWidth: 48,
+      minWidth: 42,
       paddingVertical: 10,
       borderRadius: 10,
       backgroundColor: colors.surface,
@@ -535,6 +539,7 @@ const createStyles = (colors: AppColors) =>
     },
     givenTextCol: {
       flex: 1,
+      minWidth: 0,
     },
     givenName: {
       fontSize: 14.5,

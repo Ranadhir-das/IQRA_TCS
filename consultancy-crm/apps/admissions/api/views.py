@@ -46,8 +46,7 @@ def _is_active_employee(user) -> bool:
         user
         and user.is_authenticated
         and user.is_active
-        and not user.is_superuser
-        and user.role == "EMPLOYEE"
+        and user.is_caller
     )
 
 

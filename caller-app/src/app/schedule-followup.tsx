@@ -236,7 +236,7 @@ export default function ScheduleFollowUpScreen() {
               pressed && styles.buttonPressed,
             ]}
           >
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.scheduleLabel}>FOLLOW-UP DATE & TIME</Text>
               <Text style={styles.scheduleValue}>
                 {formatDateTime(scheduledAtIso)}
@@ -354,6 +354,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerCenter: {
       flex: 1,
+      minWidth: 0,
       alignItems: 'center',
       paddingHorizontal: 10,
     },

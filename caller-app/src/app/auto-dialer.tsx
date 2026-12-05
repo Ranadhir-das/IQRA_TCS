@@ -984,6 +984,7 @@ const createStyles = (colors: AppColors) =>
     },
     headerCenter: {
       flex: 1,
+      minWidth: 0,
       alignItems: 'center',
       paddingHorizontal: 10,
     },
@@ -1093,6 +1094,7 @@ const createStyles = (colors: AppColors) =>
     },
     permissionActionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 10,
     },
@@ -1138,8 +1140,10 @@ const createStyles = (colors: AppColors) =>
     },
     recoveryBadgeRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 6,
       marginBottom: 8,
     },
     recoveryBadge: {
@@ -1172,14 +1176,16 @@ const createStyles = (colors: AppColors) =>
     },
     recoveryActionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 10,
     },
     sessionTopRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'flex-start',
       justifyContent: 'space-between',
-      gap: 12,
+      gap: 10,
     },
     cardSectionTitle: {
       fontSize: 16,
@@ -1238,10 +1244,11 @@ const createStyles = (colors: AppColors) =>
     },
     metricBox: {
       flex: 1,
+      minWidth: 0,
       backgroundColor: colors.background,
       borderRadius: 12,
       paddingVertical: 10,
-      paddingHorizontal: 8,
+      paddingHorizontal: 6,
       alignItems: 'center',
       borderWidth: 1,
       borderColor: colors.border,
@@ -1286,6 +1293,7 @@ const createStyles = (colors: AppColors) =>
     },
     leadHeaderRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 10,
@@ -1457,6 +1465,7 @@ const createStyles = (colors: AppColors) =>
     },
     skipActionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: 10,
     },

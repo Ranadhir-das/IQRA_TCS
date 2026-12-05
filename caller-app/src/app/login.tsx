@@ -85,14 +85,14 @@ export default function LoginScreen() {
           <Text style={styles.brandTitle}>{APP_NAME}</Text>
           <Text style={styles.brandSubtitle}>{APP_SUBTITLE}</Text>
           <View style={styles.rolePill}>
-            <Text style={styles.rolePillText}>EMPLOYEE SIGN IN</Text>
+            <Text style={styles.rolePillText}>CALLER SIGN IN</Text>
           </View>
         </View>
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Sign in to your account</Text>
           <Text style={styles.cardDescription}>
-            Use your employee username and password issued by your IQRA TCS administrator.
+            Use your employee or manager username and password issued by your IQRA TCS administrator.
           </Text>
 
           {sessionNotice ? (

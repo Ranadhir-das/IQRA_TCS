@@ -226,6 +226,10 @@ const createStyles = (colors: AppColors) =>
       backgroundColor: colors.background,
     },
     headerTitle: {
+      flex: 1,
+      minWidth: 0,
+      textAlign: 'center',
+      marginHorizontal: 8,
       fontSize: 17,
       fontWeight: '700',
       color: colors.text,

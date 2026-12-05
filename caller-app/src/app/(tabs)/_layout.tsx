@@ -2,6 +2,7 @@ import React from 'react';
 import { Redirect, Tabs } from 'expo-router';
 import { CallerTabBar } from '../../components/CallerTabBar.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { isCallerRole } from '../../services/auth.ts';
 
 export default function TabsLayout() {
   const { status, user } = useAuth();
@@ -9,7 +10,7 @@ export default function TabsLayout() {
   if (
     status !== 'authenticated' ||
     !user ||
-    user.role !== 'EMPLOYEE' ||
+    !isCallerRole(user.role) ||
     !user.is_active
   ) {
     return <Redirect href="/login" />;
@@ -19,6 +20,8 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        lazy: true,
+        freezeOnBlur: true,
         tabBarHideOnKeyboard: true,
         tabBarStyle: {
           position: 'absolute',

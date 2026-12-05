@@ -4,9 +4,9 @@ from apps.accounts.models import User
 
 
 class IsActiveFollowUpEmployee(BasePermission):
-    """Allow active, ordinary employee accounts to create, reschedule, and complete follow-ups."""
+    """Allow active, non-superuser caller accounts (EMPLOYEE or MANAGER) to manage follow-ups."""
 
-    message = "Follow-up actions require an active employee account."
+    message = "Follow-up actions require an active caller account."
 
     def has_permission(self, request, view):
         user = request.user
@@ -14,15 +14,14 @@ class IsActiveFollowUpEmployee(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and user.role == User.Role.EMPLOYEE
-            and not user.is_superuser
+            and user.is_caller
         )
 
 
 class IsActiveFollowUpUser(BasePermission):
-    """Allow active ordinary employees and active administrators (including superusers)."""
+    """Allow active callers (EMPLOYEE or MANAGER) and active administrators."""
 
-    message = "An active employee or administrator account is required."
+    message = "An active caller or administrator account is required."
 
     def has_permission(self, request, view):
         user = request.user
@@ -30,10 +29,7 @@ class IsActiveFollowUpUser(BasePermission):
             user
             and user.is_authenticated
             and user.is_active
-            and (
-                user.is_admin
-                or (user.role == User.Role.EMPLOYEE and not user.is_superuser)
-            )
+            and (user.is_admin or user.is_caller)
         )
 
 

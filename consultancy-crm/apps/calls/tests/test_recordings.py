@@ -269,3 +269,23 @@ class CallRecordingFeatureTests(TestCase):
         self.assertIn("attachment;", download["Content-Disposition"])
         self.assertIn(f"iqra_call_{self.call.pk}.m4a", download["Content-Disposition"])
         self.assertEqual(b"".join(download.streaming_content), VALID_M4A_BYTES)
+
+    @override_settings(CALL_RECORDING_MAX_FILE_SIZE=10 * 1024 * 1024)
+    def test_large_mp3_recording_with_spaces_exceeding_memory_threshold_uploads_cleanly(self):
+        # 5.2 MB MP3 exceeds FILE_UPLOAD_MAX_MEMORY_SIZE (5 MB), exercising TemporaryUploadedFile
+        large_mp3 = VALID_MP3_BYTES + (b"\x00" * (5_200_000))
+        expected_sha = hashlib.sha256(large_mp3).hexdigest()
+
+        self.api_client.force_authenticate(user=self.employee)
+        res = self._upload(
+            self.call.pk,
+            large_mp3,
+            filename="Tuhina Di-2612052037.mp3",
+            duration_seconds=261,
+            source_type=CallRecording.SourceType.OEM_AUTO_SYNC,
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["uploaded_file_size"], len(large_mp3))
+        self.assertEqual(res.data["source_sha256"], expected_sha)
+        self.assertEqual(res.data["original_filename"], "Tuhina Di-2612052037.mp3")
+        self.assertEqual(res.data["content_type"], "audio/mpeg")

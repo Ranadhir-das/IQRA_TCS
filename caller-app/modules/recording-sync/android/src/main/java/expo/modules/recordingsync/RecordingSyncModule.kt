@@ -54,7 +54,7 @@ class RecordingSyncModule : Module() {
     private const val MIN_AUDIO_BYTES = 12L
     private const val MAX_AUDIO_BYTES = 30L * 1024L * 1024L
     private const val CONNECT_TIMEOUT_MS = 20_000
-    private const val READ_TIMEOUT_MS = 90_000
+    private const val READ_TIMEOUT_MS = 120_000
 
     private val SUPPORTED_EXTENSIONS = setOf(
       "m4a", "mp4", "mp3", "amr", "awb", "3gp", "3gpp",
@@ -554,6 +554,36 @@ class RecordingSyncModule : Module() {
       .replace("\r", "")
       .replace("\n", "")
       .ifBlank { file.name }
+    val resolvedSourceType = sourceType.ifBlank { "OEM_AUTO_SYNC" }
+    val resolvedMimeType = mimeType.ifBlank { "audio/mp4" }
+
+    val prefixBuilder = StringBuilder().apply {
+      fun appendField(name: String, value: String) {
+        append("--").append(boundary).append(lineEnd)
+        append("Content-Disposition: form-data; name=\"").append(name).append("\"").append(lineEnd)
+        append(lineEnd)
+        append(value).append(lineEnd)
+      }
+
+      appendField("original_filename", safeFilename)
+      appendField("source_type", resolvedSourceType)
+      if (durationSeconds != null && durationSeconds >= 0) {
+        appendField("duration_seconds", durationSeconds.toString())
+      }
+
+      append("--").append(boundary).append(lineEnd)
+      append("Content-Disposition: form-data; name=\"recording\"; filename=\"")
+        .append(safeFilename)
+        .append("\"")
+        .append(lineEnd)
+      append("Content-Type: ").append(resolvedMimeType).append(lineEnd)
+      append(lineEnd)
+    }
+
+    val prefixBytes = prefixBuilder.toString().toByteArray(Charsets.UTF_8)
+    val suffixBytes = "$lineEnd--$boundary--$lineEnd".toByteArray(Charsets.UTF_8)
+    val fileLength = file.length()
+    val totalContentLength = prefixBytes.size.toLong() + fileLength + suffixBytes.size.toLong()
 
     val url = URL(uploadUrl)
     val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -563,7 +593,9 @@ class RecordingSyncModule : Module() {
       doInput = true
       doOutput = true
       useCaches = false
-      setChunkedStreamingMode(64 * 1024)
+      // Always use fixed-length streaming so exact Content-Length is sent to WSGI/Django
+      // while still streaming file bytes in 64 KB chunks with zero heap bloat.
+      setFixedLengthStreamingMode(totalContentLength)
       setRequestProperty("Accept", "application/json")
       setRequestProperty("Authorization", "Bearer $bearerToken")
       setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
@@ -572,35 +604,19 @@ class RecordingSyncModule : Module() {
 
     try {
       DataOutputStream(BufferedOutputStream(conn.outputStream, 64 * 1024)).use { out ->
-        fun writeField(name: String, value: String) {
-          out.writeBytes("--$boundary$lineEnd")
-          out.writeBytes("Content-Disposition: form-data; name=\"$name\"$lineEnd$lineEnd")
-          out.write(value.toByteArray(Charsets.UTF_8))
-          out.writeBytes(lineEnd)
-        }
-
-        writeField("original_filename", safeFilename)
-        writeField("source_type", sourceType.ifBlank { "OEM_AUTO_SYNC" })
-        if (durationSeconds != null && durationSeconds >= 0) {
-          writeField("duration_seconds", durationSeconds.toString())
-        }
-
-        out.writeBytes("--$boundary$lineEnd")
-        out.writeBytes(
-          "Content-Disposition: form-data; name=\"recording\"; filename=\"$safeFilename\"$lineEnd"
-        )
-        out.writeBytes("Content-Type: ${mimeType.ifBlank { "audio/mp4" }}$lineEnd$lineEnd")
-
+        out.write(prefixBytes)
         FileInputStream(file).use { input ->
           val buffer = ByteArray(64 * 1024)
-          while (true) {
-            val read = input.read(buffer)
+          var remaining = fileLength
+          while (remaining > 0L) {
+            val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+            val read = input.read(buffer, 0, toRead)
             if (read <= 0) break
             out.write(buffer, 0, read)
+            remaining -= read
           }
         }
-        out.writeBytes(lineEnd)
-        out.writeBytes("--$boundary--$lineEnd")
+        out.write(suffixBytes)
         out.flush()
       }
 

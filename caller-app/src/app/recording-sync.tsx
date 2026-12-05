@@ -429,7 +429,9 @@ export default function RecordingSyncScreen() {
               {/* Step 1: Audio Read Access */}
               <View style={styles.accessBlock}>
                 <View style={styles.accessHeader}>
-                  <Text style={styles.rowTitle}>1. Audio Read Permission</Text>
+                  <Text style={[styles.rowTitle, styles.accessTitle]}>
+                    1. Audio Read Permission
+                  </Text>
                   <Text
                     style={[
                       styles.accessStateText,
@@ -471,7 +473,7 @@ export default function RecordingSyncScreen() {
               {/* Step 2: Recommended SAF Folder for Silent Auto-Delete */}
               <View style={[styles.accessBlock, styles.rowDivider]}>
                 <View style={styles.accessHeader}>
-                  <Text style={styles.rowTitle}>
+                  <Text style={[styles.rowTitle, styles.accessTitle]}>
                     2. Recording Folder (Silent Auto-Delete)
                   </Text>
                   <Text
@@ -488,10 +490,10 @@ export default function RecordingSyncScreen() {
                     ]}
                   >
                     {snapshot.folderGranted && snapshot.folderWritable
-                      ? 'Silent Cleanup Active ✓'
+                      ? 'Auto-Cleanup ✓'
                       : snapshot.folderGranted
-                        ? 'Linked (Read Only)'
-                        : 'Optional · Recommended'}
+                        ? 'Read Only'
+                        : 'Recommended'}
                   </Text>
                 </View>
                 <Text style={styles.rowSub}>
@@ -842,9 +844,14 @@ const createStyles = (colors: AppColors) =>
       justifyContent: 'space-between',
       gap: 8,
     },
+    accessTitle: {
+      flex: 1,
+      minWidth: 0,
+    },
     accessStateText: {
       fontSize: 12,
       fontWeight: '800',
+      flexShrink: 0,
     },
     btnRow: {
       flexDirection: 'row',

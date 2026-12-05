@@ -1,0 +1,301 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}{{ manager.username }} — Manager Detail — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Manager Detail{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <a href="{% url 'webcrm:manager-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>All managers</span>
+      </a>
+      <span class="crm-mono-tag">@{{ manager.username }}</span>
+      <span class="badge bg-info">MANAGER</span>
+      {% if manager.is_active %}
+        <span class="badge bg-success"><span class="badge-dot"></span>Active</span>
+      {% else %}
+        <span class="badge bg-secondary"><span class="badge-dot"></span>Inactive</span>
+      {% endif %}
+    </div>
+    <h1 class="crm-page-title mt-2">{{ manager.get_full_name|default:manager.username }}</h1>
+    <div class="crm-page-subtitle">
+      {{ manager.designation|default:"Calling Team Manager" }}{% if manager.phone %} &middot; <span class="font-monospace">{{ manager.phone }}</span>{% endif %}{% if manager.email %} &middot; {{ manager.email }}{% endif %}
+    </div>
+  </div>
+
+  <div class="crm-page-actions">
+    <form method="post" action="{% url 'webcrm:manager-toggle-active' manager.id %}" class="d-inline">
+      {% csrf_token %}
+      {% if manager.is_active %}
+        <input type="hidden" name="action" value="deactivate">
+        <button type="submit" class="btn btn-outline-danger"
+                data-confirm="Deactivate manager '{{ manager.username }}' and revoke active sessions?">
+          <span>Deactivate manager</span>
+        </button>
+      {% else %}
+        <input type="hidden" name="action" value="activate">
+        <button type="submit" class="btn btn-success"
+                data-confirm="Reactivate manager '{{ manager.username }}'?">
+          <span>Activate manager</span>
+        </button>
+      {% endif %}
+    </form>
+  </div>
+</div>
+
+<!-- Team Oversight KPIs -->
+<div class="row mb-4">
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Assigned callers</div>
+        <div class="metric-value">{{ team_summary.assigned_callers_count }}</div>
+      </div>
+      <div class="metric-sub">{{ team_summary.active_callers_count }} active</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Team active leads</div>
+        <div class="metric-value">{{ team_summary.active_leads_count }}</div>
+      </div>
+      <div class="metric-sub">Visible to this manager</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Team calls (30d)</div>
+        <div class="metric-value">{{ team_summary.calls_30d_count }}</div>
+      </div>
+      <div class="metric-sub font-monospace">{{ period.date_from }} to {{ period.date_to }}</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="card metric-card">
+      <div>
+        <div class="metric-label">Team pending follow-ups</div>
+        <div class="metric-value">{{ team_summary.pending_followups_count }}</div>
+      </div>
+      <div class="metric-sub">Scoped team callbacks</div>
+    </div>
+  </div>
+</div>
+
+<!-- Assign Callers to This Manager -->
+<div class="card mb-4">
+  <div class="card-header">
+    <div>
+      <div class="card-header-title">
+        {% include "webcrm/partials/icon.html" with name="users" size="16" %}
+        <span>Assigned calling employees</span>
+        <span class="crm-mono-tag">{{ team_summary.assigned_callers_count }} assigned</span>
+      </div>
+      <div class="card-header-sub">
+        Select which calling employees belong to {{ manager.username }}'s team. Checking a caller assigned to another manager will reassign them here.
+      </div>
+    </div>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{% url 'webcrm:manager-assign-callers' manager.id %}">
+      {% csrf_token %}
+      {% if all_callers %}
+        <div class="row mb-3">
+          {% for emp in all_callers %}
+            <div class="col-md-4 mb-2">
+              <label class="d-flex align-items-start gap-2 p-2"
+                     style="border: 1px solid {% if emp.id in assigned_caller_ids %}var(--crm-primary){% else %}var(--crm-border){% endif %}; background: {% if emp.id in assigned_caller_ids %}var(--crm-surface-subtle){% else %}transparent{% endif %}; border-radius: var(--radius-sm); cursor: pointer;">
+                <input type="checkbox"
+                       name="caller_ids"
+                       value="{{ emp.id }}"
+                       class="form-check-input mt-1"
+                       {% if emp.id in assigned_caller_ids %}checked{% endif %}>
+                <span class="small">
+                  <span class="fw-medium">{{ emp.get_full_name|default:emp.username }}</span>
+                  <span class="text-muted font-monospace">(@{{ emp.username }})</span>
+                  {% if not emp.is_active %}
+                    <span class="badge bg-secondary">Inactive</span>
+                  {% endif %}
+                  {% if emp.manager_id == manager.id %}
+                    <div class="text-success small">Assigned to this manager</div>
+                  {% elif emp.manager %}
+                    <div class="text-warning small">Currently under @{{ emp.manager.username }}</div>
+                  {% else %}
+                    <div class="text-muted small">No manager assigned</div>
+                  {% endif %}
+                </span>
+              </label>
+            </div>
+          {% endfor %}
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">
+          {% include "webcrm/partials/icon.html" with name="check-circle-2" size="14" %}
+          <span>Save assigned callers</span>
+        </button>
+      {% else %}
+        <div class="small text-muted">No calling employees exist yet.</div>
+      {% endif %}
+    </form>
+  </div>
+</div>
+
+<!-- Current Team Snapshot Table -->
+{% if assigned_callers %}
+  <div class="card mb-4">
+    <div class="card-header">
+      <div class="card-header-title">
+        <span>Team performance summary</span>
+        <span class="crm-mono-tag">{{ assigned_callers|length }} caller{{ assigned_callers|length|pluralize }}</span>
+      </div>
+    </div>
+    <div class="card-body-flush">
+      <div class="table-responsive">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Caller</th>
+              <th>Status</th>
+              <th class="text-end">Active leads</th>
+              <th class="text-end">Calls (30d)</th>
+              <th class="text-end">Pending F/U</th>
+              <th class="text-end">Overdue</th>
+              <th class="text-end">Inspect</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for emp in assigned_callers %}
+              <tr>
+                <td>
+                  <a href="{% url 'webcrm:employee-detail' emp.id %}" class="fw-medium">{{ emp.username }}</a>
+                  <div class="small text-muted">{{ emp.get_full_name|default:emp.username }}</div>
+                </td>
+                <td>
+                  {% if emp.is_active %}
+                    <span class="badge bg-success"><span class="badge-dot"></span>Active</span>
+                  {% else %}
+                    <span class="badge bg-secondary"><span class="badge-dot"></span>Inactive</span>
+                  {% endif %}
+                </td>
+                <td class="text-end fw-medium">{{ emp.assigned_active_leads_count }}</td>
+                <td class="text-end fw-medium">{{ emp.calls_count }}</td>
+                <td class="text-end">{{ emp.pending_followups_count }}</td>
+                <td class="text-end {% if emp.overdue_followups_count > 0 %}text-danger fw-semibold{% else %}text-muted{% endif %}">
+                  {{ emp.overdue_followups_count }}
+                </td>
+                <td class="text-end">
+                  <a href="{% url 'webcrm:employee-detail' emp.id %}" class="btn btn-sm btn-outline-secondary">Open caller</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% endif %}
+
+<div class="row mb-4">
+  <!-- Edit Manager Profile -->
+  <div class="col-lg-7">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div class="card-header-title">Manager profile</div>
+        <span class="card-header-sub font-monospace">Role: {{ manager.role }}</span>
+      </div>
+      <div class="card-body">
+        <form method="post" action="{% url 'webcrm:manager-edit' manager.id %}">
+          {% csrf_token %}
+          <div class="row">
+            <div class="col-md-6 mb-3">
+              <label class="form-label">Username (immutable)</label>
+              <input type="text" class="form-control font-monospace" value="{{ manager.username }}" disabled>
+            </div>
+            <div class="col-md-6 mb-3">
+              <label class="form-label">Account role</label>
+              <input type="text" class="form-control font-monospace" value="{{ manager.role }}" disabled>
+            </div>
+            <div class="col-md-6 mb-3">
+              <label for="id_first_name" class="form-label">First name</label>
+              <input type="text" id="id_first_name" name="first_name" class="form-control"
+                     value="{{ manager.first_name }}">
+            </div>
+            <div class="col-md-6 mb-3">
+              <label for="id_last_name" class="form-label">Last name</label>
+              <input type="text" id="id_last_name" name="last_name" class="form-control"
+                     value="{{ manager.last_name }}">
+            </div>
+            <div class="col-md-6 mb-3">
+              <label for="id_email" class="form-label">Email address</label>
+              <input type="email" id="id_email" name="email" class="form-control"
+                     value="{{ manager.email }}">
+            </div>
+            <div class="col-md-6 mb-3">
+              <label for="id_phone" class="form-label">Phone number</label>
+              <input type="text" id="id_phone" name="phone" class="form-control font-monospace"
+                     value="{{ manager.phone }}">
+            </div>
+            <div class="col-md-12 mb-3">
+              <label for="id_designation" class="form-label">Designation</label>
+              <input type="text" id="id_designation" name="designation" class="form-control"
+                     value="{{ manager.designation }}">
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Save profile changes</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Reset Manager Password -->
+  <div class="col-lg-5">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div class="card-header-title">
+          {% include "webcrm/partials/icon.html" with name="key-round" size="16" %}
+          <span>Reset manager password</span>
+        </div>
+      </div>
+      <div class="card-body">
+        <p class="small text-secondary">
+          Resetting this manager's password immediately invalidates their active CRM sessions and revokes any issued tokens.
+        </p>
+        {% if password_error %}
+          <div class="alert alert-danger">
+            {% include "webcrm/partials/icon.html" with name="alert-triangle" %}
+            <div>{{ password_error }}</div>
+          </div>
+        {% endif %}
+        <form method="post" action="{% url 'webcrm:manager-reset-password' manager.id %}">
+          {% csrf_token %}
+          <div class="mb-3">
+            <label for="id_new_password" class="form-label">New password *</label>
+            <div class="crm-input-with-action">
+              <input type="password" id="id_new_password" name="new_password" class="form-control"
+                     autocomplete="new-password" required>
+              <button type="button"
+                      class="crm-input-toggle-btn"
+                      data-toggle-password="id_new_password"
+                      aria-label="Show password"
+                      title="Show password">
+                {% include "webcrm/partials/icon.html" with name="eye" size="16" %}
+              </button>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label for="id_confirm_password" class="form-label">Confirm new password</label>
+            <input type="password" id="id_confirm_password" name="confirm_password" class="form-control"
+                   autocomplete="new-password">
+          </div>
+          <button type="submit" class="btn btn-warning btn-sm"
+                  data-confirm="Reset password for manager '{{ manager.username }}' and revoke active sessions?">
+            <span>Reset manager password</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

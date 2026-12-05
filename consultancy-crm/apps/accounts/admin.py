@@ -15,7 +15,7 @@ class UserAdmin(BaseUserAdmin):
     It is NOT the IQRA web CRM interface (which is a separate Phase deliverable).
     """
 
-    list_display = ("username", "email", "get_full_name", "role", "is_active", "created_at")
+    list_display = ("username", "email", "get_full_name", "role", "manager", "is_active", "created_at")
     list_filter = ("role", "is_active", "is_staff")
     search_fields = ("username", "email", "first_name", "last_name")
     ordering = ("username",)
@@ -25,7 +25,7 @@ class UserAdmin(BaseUserAdmin):
         (
             "IQRA TCS",
             {
-                "fields": ("role", "phone", "designation"),
+                "fields": ("role", "manager", "phone", "designation"),
             },
         ),
     )
@@ -34,7 +34,7 @@ class UserAdmin(BaseUserAdmin):
         (
             "IQRA TCS",
             {
-                "fields": ("role", "phone", "designation", "first_name", "last_name", "email"),
+                "fields": ("role", "manager", "phone", "designation", "first_name", "last_name", "email"),
             },
         ),
     )

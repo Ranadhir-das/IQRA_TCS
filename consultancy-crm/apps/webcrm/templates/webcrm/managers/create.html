@@ -1,0 +1,125 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Create Manager — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Add Manager{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="mb-2">
+      <a href="{% url 'webcrm:manager-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>All managers</span>
+      </a>
+    </div>
+    <h1 class="crm-page-title">Add CRM manager</h1>
+    <div class="crm-page-subtitle">
+      Create a limited-permission MANAGER account and assign calling employees to their team
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">Manager account credentials &amp; team assignment</div>
+    <span class="crm-mono-tag">Role: MANAGER</span>
+  </div>
+  <div class="card-body">
+    {% if form.errors %}
+      <div class="alert alert-danger">
+        {% include "webcrm/partials/icon.html" with name="alert-triangle" %}
+        <div>
+          {% for field, errs in form.errors.items %}
+            <div>{% if field != '__all__' %}<strong>{{ field }}:</strong> {% endif %}{{ errs|join:" " }}</div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
+    <form method="post" action="{% url 'webcrm:manager-create' %}" novalidate>
+      {% csrf_token %}
+      <div class="row">
+        <div class="col-md-4 mb-3">
+          <label for="id_username" class="form-label">Username *</label>
+          {{ form.username }}
+        </div>
+        <div class="col-md-4 mb-3">
+          <label for="id_first_name" class="form-label">First name</label>
+          {{ form.first_name }}
+        </div>
+        <div class="col-md-4 mb-3">
+          <label for="id_last_name" class="form-label">Last name</label>
+          {{ form.last_name }}
+        </div>
+        <div class="col-md-4 mb-3">
+          <label for="id_email" class="form-label">Email address</label>
+          {{ form.email }}
+        </div>
+        <div class="col-md-4 mb-3">
+          <label for="id_phone" class="form-label">Phone number</label>
+          {{ form.phone }}
+        </div>
+        <div class="col-md-4 mb-3">
+          <label for="id_designation" class="form-label">Designation</label>
+          {{ form.designation }}
+        </div>
+        <div class="col-md-6 mb-3">
+          <label for="id_password" class="form-label">Initial password *</label>
+          <div class="crm-input-with-action">
+            {{ form.password }}
+            <button type="button"
+                    class="crm-input-toggle-btn"
+                    data-toggle-password="id_password"
+                    aria-label="Show password"
+                    title="Show password">
+              {% include "webcrm/partials/icon.html" with name="eye" size="16" %}
+            </button>
+          </div>
+          <div class="form-hint">Minimum 8 characters; validated against Django password security rules.</div>
+        </div>
+      </div>
+
+      <!-- Optional Initial Caller Assignment -->
+      <div class="mt-3 pt-3" style="border-top: 1px solid var(--crm-border);">
+        <div class="fw-semibold mb-1">Assign calling employees (optional)</div>
+        <div class="small text-muted mb-3">
+          This manager will only see leads, calls, recordings, follow-ups, admissions, and profiles for the callers selected below. You can change assignments anytime later.
+        </div>
+        {% if all_callers %}
+          <div class="row">
+            {% for emp in all_callers %}
+              <div class="col-md-4 mb-2">
+                <label class="d-flex align-items-start gap-2 p-2"
+                       style="border: 1px solid var(--crm-border); border-radius: var(--radius-sm); cursor: pointer;">
+                  <input type="checkbox"
+                         name="caller_ids"
+                         value="{{ emp.id }}"
+                         class="form-check-input mt-1"
+                         {% if emp.id in selected_caller_ids %}checked{% endif %}>
+                  <span class="small">
+                    <span class="fw-medium">{{ emp.get_full_name|default:emp.username }}</span>
+                    <span class="text-muted font-monospace">(@{{ emp.username }})</span>
+                    {% if not emp.is_active %}
+                      <span class="badge bg-secondary">Inactive</span>
+                    {% endif %}
+                    {% if emp.manager %}
+                      <div class="text-warning small">Currently under @{{ emp.manager.username }}</div>
+                    {% endif %}
+                  </span>
+                </label>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="small text-muted">No calling employees exist yet. You can create callers first and assign them later.</div>
+        {% endif %}
+      </div>
+
+      <div class="d-flex gap-2 mt-4 pt-3" style="border-top: 1px solid var(--crm-border);">
+        <button type="submit" class="btn btn-primary">Create manager</button>
+        <a href="{% url 'webcrm:manager-list' %}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

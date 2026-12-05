@@ -33,32 +33,34 @@
         {% include "webcrm/partials/icon.html" with name="graduation-cap" size="16" %}
         <span>Admission #{{ active_admission.id }} (&rupee;{{ active_admission.caller_amount|floatformat:2 }})</span>
       </a>
-    {% elif not lead.is_archived %}
+    {% elif request.user.is_admin and not lead.is_archived %}
       <a href="{% url 'webcrm:admission-create' %}?lead_id={{ lead.id }}" class="btn btn-success">
         {% include "webcrm/partials/icon.html" with name="graduation-cap" size="16" %}
         <span>Record admission</span>
       </a>
     {% endif %}
-    <a href="{% url 'webcrm:lead-edit' lead.id %}" class="btn btn-primary">
-      {% include "webcrm/partials/icon.html" with name="edit-3" size="16" %}
-      <span>Edit lead</span>
-    </a>
-    <form method="post" action="{% url 'webcrm:lead-archive-toggle' lead.id %}" class="d-inline">
-      {% csrf_token %}
-      {% if lead.is_archived %}
-        <input type="hidden" name="action" value="unarchive">
-        <button type="submit" class="btn btn-success" data-confirm="Restore '{{ lead.name }}' to active calling queues?">
-          {% include "webcrm/partials/icon.html" with name="archive" size="16" %}
-          <span>Unarchive lead</span>
-        </button>
-      {% else %}
-        <input type="hidden" name="action" value="archive">
-        <button type="submit" class="btn btn-outline-danger" data-confirm="Archive '{{ lead.name }}' and remove from active calling queues?">
-          {% include "webcrm/partials/icon.html" with name="archive" size="16" %}
-          <span>Archive lead</span>
-        </button>
-      {% endif %}
-    </form>
+    {% if request.user.is_admin %}
+      <a href="{% url 'webcrm:lead-edit' lead.id %}" class="btn btn-primary">
+        {% include "webcrm/partials/icon.html" with name="edit-3" size="16" %}
+        <span>Edit lead</span>
+      </a>
+      <form method="post" action="{% url 'webcrm:lead-archive-toggle' lead.id %}" class="d-inline">
+        {% csrf_token %}
+        {% if lead.is_archived %}
+          <input type="hidden" name="action" value="unarchive">
+          <button type="submit" class="btn btn-success" data-confirm="Restore '{{ lead.name }}' to active calling queues?">
+            {% include "webcrm/partials/icon.html" with name="archive" size="16" %}
+            <span>Unarchive lead</span>
+          </button>
+        {% else %}
+          <input type="hidden" name="action" value="archive">
+          <button type="submit" class="btn btn-outline-danger" data-confirm="Archive '{{ lead.name }}' and remove from active calling queues?">
+            {% include "webcrm/partials/icon.html" with name="archive" size="16" %}
+            <span>Archive lead</span>
+          </button>
+        {% endif %}
+      </form>
+    {% endif %}
   </div>
 </div>
 
@@ -128,10 +130,12 @@
             <span class="crm-dossier-label">Enquiry details (visible to assigned caller)</span>
             <span class="crm-dossier-value fw-normal text-secondary">{{ lead.enquiry_details|default:"—" }}</span>
           </div>
-          <div class="crm-dossier-item full-span">
-            <span class="crm-dossier-label">Admin internal notes (restricted to administrators)</span>
-            <span class="crm-dossier-value fw-normal text-secondary">{{ lead.internal_notes|default:"—" }}</span>
-          </div>
+          {% if request.user.is_admin %}
+            <div class="crm-dossier-item full-span">
+              <span class="crm-dossier-label">Admin internal notes (restricted to administrators)</span>
+              <span class="crm-dossier-value fw-normal text-secondary">{{ lead.internal_notes|default:"—" }}</span>
+            </div>
+          {% endif %}
           <div class="crm-dossier-item full-span" style="border-bottom: none; padding-bottom: 0;">
             <span class="crm-dossier-label">Record created</span>
             <span class="crm-dossier-value small text-muted font-monospace">
@@ -170,32 +174,38 @@
           {% endif %}
         </div>
 
-        <form method="post" action="{% url 'webcrm:lead-assign' lead.id %}">
-          {% csrf_token %}
-          <div class="mb-3">
-            <label for="assign-employee" class="form-label">Assign or reassign to employee</label>
-            <select id="assign-employee" name="assigned_to" class="form-select" {% if lead.is_archived %}disabled{% endif %}>
-              <option value="">— Unassigned —</option>
-              {% for emp in active_employees %}
-                <option value="{{ emp.id }}" {% if lead.assigned_to_id == emp.id %}selected{% endif %}>
-                  {{ emp.username }} — {{ emp.get_full_name|default:emp.username }}
-                </option>
-              {% endfor %}
-            </select>
+        {% if request.user.is_admin %}
+          <form method="post" action="{% url 'webcrm:lead-assign' lead.id %}">
+            {% csrf_token %}
+            <div class="mb-3">
+              <label for="assign-employee" class="form-label">Assign or reassign to employee</label>
+              <select id="assign-employee" name="assigned_to" class="form-select" {% if lead.is_archived %}disabled{% endif %}>
+                <option value="">— Unassigned —</option>
+                {% for emp in active_employees %}
+                  <option value="{{ emp.id }}" {% if lead.assigned_to_id == emp.id %}selected{% endif %}>
+                    {{ emp.username }} — {{ emp.get_full_name|default:emp.username }}
+                  </option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="mb-3">
+              <label for="assign-reason" class="form-label">Assignment reason (audit log)</label>
+              <input type="text" id="assign-reason" name="reason" class="form-control"
+                     placeholder="Workload balancing or course specialization"
+                     {% if lead.is_archived %}disabled{% endif %}>
+            </div>
+            <button type="submit" class="btn btn-primary" {% if lead.is_archived %}disabled{% endif %}>
+              <span>Update assignment</span>
+            </button>
+            {% if lead.is_archived %}
+              <div class="form-hint mt-2">Archived leads cannot be assigned. Unarchive this lead first to reassign.</div>
+            {% endif %}
+          </form>
+        {% else %}
+          <div class="small text-muted">
+            Lead queue reassignments are managed by administrators.
           </div>
-          <div class="mb-3">
-            <label for="assign-reason" class="form-label">Assignment reason (audit log)</label>
-            <input type="text" id="assign-reason" name="reason" class="form-control"
-                   placeholder="Workload balancing or course specialization"
-                   {% if lead.is_archived %}disabled{% endif %}>
-          </div>
-          <button type="submit" class="btn btn-primary" {% if lead.is_archived %}disabled{% endif %}>
-            <span>Update assignment</span>
-          </button>
-          {% if lead.is_archived %}
-            <div class="form-hint mt-2">Archived leads cannot be assigned. Unarchive this lead first to reassign.</div>
-          {% endif %}
-        </form>
+        {% endif %}
       </div>
     </div>
   </div>

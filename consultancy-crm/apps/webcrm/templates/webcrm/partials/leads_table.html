@@ -1,3 +1,4 @@
+{% if request.user.is_admin %}
 <form method="post" action="{% url 'webcrm:lead-bulk-assign' %}">
   {% csrf_token %}
   <!-- Atomic Bulk Assignment Toolbar -->
@@ -21,6 +22,7 @@
       </button>
     </div>
   </div>
+{% endif %}
 
   <!-- Leads Data Table -->
   <div class="card">
@@ -39,9 +41,11 @@
         <table class="table">
           <thead>
             <tr>
-              <th style="width: 40px;">
-                <input type="checkbox" id="select-all-leads" class="form-check-input" title="Select all active leads on page" aria-label="Select all active leads on page">
-              </th>
+              {% if request.user.is_admin %}
+                <th style="width: 40px;">
+                  <input type="checkbox" id="select-all-leads" class="form-check-input" title="Select all active leads on page" aria-label="Select all active leads on page">
+                </th>
+              {% endif %}
               <th>Student</th>
               <th>Phone</th>
               <th>Course interest</th>
@@ -54,12 +58,14 @@
           <tbody>
             {% for lead in page_obj.object_list %}
               <tr>
-                <td>
-                  <input type="checkbox" name="lead_ids" value="{{ lead.id }}"
-                         class="form-check-input lead-row-checkbox"
-                         aria-label="Select {{ lead.name }}"
-                         {% if lead.is_archived %}disabled title="Archived leads cannot be bulk assigned"{% endif %}>
-                </td>
+                {% if request.user.is_admin %}
+                  <td>
+                    <input type="checkbox" name="lead_ids" value="{{ lead.id }}"
+                           class="form-check-input lead-row-checkbox"
+                           aria-label="Select {{ lead.name }}"
+                           {% if lead.is_archived %}disabled title="Archived leads cannot be bulk assigned"{% endif %}>
+                  </td>
+                {% endif %}
                 <td>
                   <div class="d-flex align-items-center gap-2">
                     <a href="{% url 'webcrm:lead-detail' lead.id %}" class="fw-medium">{{ lead.name }}</a>
@@ -105,13 +111,15 @@
                 <td class="text-end">
                   <div class="d-inline-flex gap-1">
                     <a href="{% url 'webcrm:lead-detail' lead.id %}" class="btn btn-sm btn-outline-secondary">View</a>
-                    <a href="{% url 'webcrm:lead-edit' lead.id %}" class="btn btn-sm btn-outline-primary">Edit</a>
+                    {% if request.user.is_admin %}
+                      <a href="{% url 'webcrm:lead-edit' lead.id %}" class="btn btn-sm btn-outline-primary">Edit</a>
+                    {% endif %}
                   </div>
                 </td>
               </tr>
             {% empty %}
               <tr>
-                <td colspan="8">
+                <td colspan="{% if request.user.is_admin %}8{% else %}7{% endif %}">
                   {% include "webcrm/partials/empty_state.html" with icon="users" title="No leads match the current filters" description="Try clearing the search query or adjusting the status and assignment filters." %}
                 </td>
               </tr>
@@ -150,4 +158,6 @@
       </div>
     {% endif %}
   </div>
+{% if request.user.is_admin %}
 </form>
+{% endif %}

@@ -61,6 +61,8 @@
               <strong class="text-secondary">{{ request.user.username }}</strong>
               {% if request.user.is_superuser %}
                 <span class="badge bg-dark">SUPERUSER</span>
+              {% elif request.user.is_manager %}
+                <span class="badge bg-info">{{ request.user.role }}</span>
               {% else %}
                 <span class="badge bg-primary">{{ request.user.role }}</span>
               {% endif %}

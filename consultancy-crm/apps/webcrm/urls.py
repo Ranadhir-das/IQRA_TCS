@@ -36,6 +36,15 @@ urlpatterns = [
     path("employees/<int:pk>/toggle-active/", views.employee_toggle_active_view, name="employee-toggle-active"),
     path("employees/<int:pk>/reset-password/", views.employee_reset_password_view, name="employee-reset-password"),
 
+    # Managers (Admin-only)
+    path("managers/", views.manager_list_view, name="manager-list"),
+    path("managers/create/", views.manager_create_view, name="manager-create"),
+    path("managers/<int:pk>/", views.manager_detail_view, name="manager-detail"),
+    path("managers/<int:pk>/edit/", views.manager_edit_view, name="manager-edit"),
+    path("managers/<int:pk>/assign-callers/", views.manager_assign_callers_view, name="manager-assign-callers"),
+    path("managers/<int:pk>/toggle-active/", views.manager_toggle_active_view, name="manager-toggle-active"),
+    path("managers/<int:pk>/reset-password/", views.manager_reset_password_view, name="manager-reset-password"),
+
     # Calls & Outcomes
     path("calls/", views.call_list_view, name="call-list"),
     path("calls/<int:pk>/", views.call_detail_view, name="call-detail"),

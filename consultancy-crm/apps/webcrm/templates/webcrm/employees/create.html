@@ -79,6 +79,18 @@
           </div>
           <div class="form-hint">Minimum 8 characters; validated against Django password security rules.</div>
         </div>
+        <div class="col-md-6 mb-3">
+          <label for="id_manager_id" class="form-label">Assigned manager (optional)</label>
+          <select id="id_manager_id" name="manager_id" class="form-select">
+            <option value="">— No manager assigned —</option>
+            {% for mgr in managers %}
+              <option value="{{ mgr.id }}" {% if form_data.manager_id == mgr.id|stringformat:"s" %}selected{% endif %}>
+                {{ mgr.get_full_name|default:mgr.username }} (@{{ mgr.username }})
+              </option>
+            {% endfor %}
+          </select>
+          <div class="form-hint">If assigned, that manager can view this caller's leads, calls, recordings, and performance.</div>
+        </div>
       </div>
 
       <div class="d-flex gap-2 mt-2 pt-3" style="border-top: 1px solid var(--crm-border);">

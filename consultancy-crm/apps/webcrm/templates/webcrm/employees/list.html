@@ -6,29 +6,35 @@
 {% block content %}
 <div class="crm-page-header">
   <div>
-    <h1 class="crm-page-title">Calling team</h1>
+    <h1 class="crm-page-title">{% if request.user.is_manager %}My assigned callers{% else %}Calling team{% endif %}</h1>
     <div class="crm-page-subtitle">
-      Manage non-superuser calling employees, review queue load, and inspect period output ({{ period.date_from }} to {{ period.date_to }} IST)
+      {% if request.user.is_manager %}
+        Inspect workload, calls, and performance for calling employees assigned to your team ({{ period.date_from }} to {{ period.date_to }} IST)
+      {% else %}
+        Manage non-superuser calling employees, review queue load, and inspect period output ({{ period.date_from }} to {{ period.date_to }} IST)
+      {% endif %}
     </div>
   </div>
-  <div class="crm-page-actions">
-    <a href="{% url 'webcrm:employee-create' %}" class="btn btn-primary">
-      {% include "webcrm/partials/icon.html" with name="user-plus" size="16" %}
-      <span>Add employee</span>
-    </a>
-  </div>
+  {% if request.user.is_admin %}
+    <div class="crm-page-actions">
+      <a href="{% url 'webcrm:employee-create' %}" class="btn btn-primary">
+        {% include "webcrm/partials/icon.html" with name="user-plus" size="16" %}
+        <span>Add employee</span>
+      </a>
+    </div>
+  {% endif %}
 </div>
 
 <!-- Filter Bar -->
 <div class="card mb-4">
   <div class="card-body">
     <form method="get" action="{% url 'webcrm:employee-list' %}" class="row align-items-end">
-      <div class="col-md-5">
+      <div class="{% if request.user.is_admin %}col-md-4{% else %}col-md-5{% endif %}">
         <label for="emp-search" class="form-label">Search employees</label>
         <input type="text" id="emp-search" name="search" class="form-control"
                placeholder="Username, name, phone, designation" value="{{ filters.search }}">
       </div>
-      <div class="col-md-4">
+      <div class="{% if request.user.is_admin %}col-md-3{% else %}col-md-4{% endif %}">
         <label for="emp-active" class="form-label">Account status</label>
         <select id="emp-active" name="is_active" class="form-select">
           <option value="" {% if not filters.is_active %}selected{% endif %}>All employees</option>
@@ -36,7 +42,21 @@
           <option value="false" {% if filters.is_active == 'false' %}selected{% endif %}>Inactive only</option>
         </select>
       </div>
-      <div class="col-md-3">
+      {% if request.user.is_admin %}
+        <div class="col-md-3">
+          <label for="emp-manager" class="form-label">Manager</label>
+          <select id="emp-manager" name="manager_id" class="form-select">
+            <option value="" {% if not filters.manager_id %}selected{% endif %}>All managers</option>
+            <option value="unassigned" {% if filters.manager_id == 'unassigned' %}selected{% endif %}>No manager assigned</option>
+            {% for mgr in managers %}
+              <option value="{{ mgr.id }}" {% if filters.manager_id == mgr.id|stringformat:"s" %}selected{% endif %}>
+                {{ mgr.get_full_name|default:mgr.username }} (@{{ mgr.username }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endif %}
+      <div class="{% if request.user.is_admin %}col-md-2{% else %}col-md-3{% endif %}">
         <div class="d-flex gap-2">
           <button type="submit" class="btn btn-primary">
             {% include "webcrm/partials/icon.html" with name="filter" size="14" %}
@@ -65,6 +85,9 @@
           <tr>
             <th>Employee</th>
             <th>Phone &amp; designation</th>
+            {% if request.user.is_admin %}
+              <th>Manager</th>
+            {% endif %}
             <th>Status</th>
             <th class="text-end">Assigned</th>
             <th class="text-end">Calls (30d)</th>
@@ -90,6 +113,16 @@
                 <div class="font-monospace">{{ emp.phone|default:"—" }}</div>
                 <div class="small text-muted">{{ emp.designation|default:"—" }}</div>
               </td>
+              {% if request.user.is_admin %}
+                <td>
+                  {% if emp.manager %}
+                    <a href="{% url 'webcrm:manager-detail' emp.manager.id %}" class="fw-medium">{{ emp.manager.get_full_name|default:emp.manager.username }}</a>
+                    <div class="small text-muted font-monospace">@{{ emp.manager.username }}</div>
+                  {% else %}
+                    <span class="text-muted">—</span>
+                  {% endif %}
+                </td>
+              {% endif %}
               <td>
                 {% if emp.is_active %}
                   <span class="badge bg-success"><span class="badge-dot"></span>Active</span>
@@ -121,13 +154,17 @@
                 {% endif %}
               </td>
               <td class="text-end">
-                <a href="{% url 'webcrm:employee-detail' emp.id %}" class="btn btn-sm btn-outline-primary">Manage</a>
+                <a href="{% url 'webcrm:employee-detail' emp.id %}" class="btn btn-sm btn-outline-primary">{% if request.user.is_admin %}Manage{% else %}View{% endif %}</a>
               </td>
             </tr>
           {% empty %}
             <tr>
-              <td colspan="11">
-                {% include "webcrm/partials/empty_state.html" with icon="user-check" title="No employees match the current filters" description="Adjust the search query or create a new calling employee account." %}
+              <td colspan="{% if request.user.is_admin %}12{% else %}11{% endif %}">
+                {% if request.user.is_manager %}
+                  {% include "webcrm/partials/empty_state.html" with icon="user-check" title="No assigned callers found" description="Callers assigned to your team by an administrator will appear here." %}
+                {% else %}
+                  {% include "webcrm/partials/empty_state.html" with icon="user-check" title="No employees match the current filters" description="Adjust the search query or create a new calling employee account." %}
+                {% endif %}
               </td>
             </tr>
           {% endfor %}
@@ -144,7 +181,7 @@
       <ul class="pagination">
         {% if page_obj.has_previous %}
           <li class="page-item">
-            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;is_active={{ filters.is_active|urlencode }}">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;is_active={{ filters.is_active|urlencode }}&amp;manager_id={{ filters.manager_id|urlencode }}">
               {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
               <span>Previous</span>
             </a>
@@ -155,7 +192,7 @@
         </li>
         {% if page_obj.has_next %}
           <li class="page-item">
-            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;is_active={{ filters.is_active|urlencode }}">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;is_active={{ filters.is_active|urlencode }}&amp;manager_id={{ filters.manager_id|urlencode }}">
               <span>Next</span>
               {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
             </a>

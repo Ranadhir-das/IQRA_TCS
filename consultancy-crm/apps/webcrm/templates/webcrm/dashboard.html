@@ -13,18 +13,22 @@
     </div>
   </div>
   <div class="crm-page-actions">
-    <a href="{% url 'webcrm:lead-import' %}" class="btn btn-outline-secondary">
-      {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
-      <span>Import leads</span>
-    </a>
+    {% if request.user.is_admin %}
+      <a href="{% url 'webcrm:lead-import' %}" class="btn btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
+        <span>Import leads</span>
+      </a>
+    {% endif %}
     <a href="{% url 'webcrm:reports-hub' %}" class="btn btn-outline-secondary">
       {% include "webcrm/partials/icon.html" with name="bar-chart-3" size="16" %}
       <span>Reports &amp; exports</span>
     </a>
-    <a href="{% url 'webcrm:lead-create' %}" class="btn btn-primary">
-      {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
-      <span>Add lead</span>
-    </a>
+    {% if request.user.is_admin %}
+      <a href="{% url 'webcrm:lead-create' %}" class="btn btn-primary">
+        {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
+        <span>Add lead</span>
+      </a>
+    {% endif %}
   </div>
 </div>
 
@@ -99,9 +103,9 @@
           <input type="date" id="filter-date-to" name="date_to" class="form-control" value="{{ selected_date_to }}">
         </div>
         <div class="col-md-4">
-          <label for="filter-employee" class="form-label">Employee scope</label>
+          <label for="filter-employee" class="form-label">{% if request.user.is_manager %}Assigned caller scope{% else %}Employee scope{% endif %}</label>
           <select id="filter-employee" name="employee_id" class="form-select">
-            <option value="">All employees (organization-wide)</option>
+            <option value="">{% if request.user.is_manager %}All my assigned callers{% else %}All employees (organization-wide){% endif %}</option>
             {% for emp in employees %}
               <option value="{{ emp.id }}" {% if selected_employee_id == emp.id %}selected{% endif %}>
                 {{ emp.username }} — {{ emp.get_full_name|default:emp.username }}{% if not emp.is_active %} (Inactive){% endif %}

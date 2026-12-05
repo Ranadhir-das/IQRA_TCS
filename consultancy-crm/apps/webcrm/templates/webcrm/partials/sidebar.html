@@ -42,11 +42,12 @@
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:lead-list' %}"
              class="crm-nav-link {% if current_url == 'lead-list' or current_url == 'lead-detail' or current_url == 'lead-edit' or current_url == 'lead-assign' or current_url == 'lead-archive-toggle' %}active{% endif %}"
-             title="All Leads">
+             title="{% if request.user.is_manager %}Team Leads{% else %}All Leads{% endif %}">
             <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="users" %}</span>
-            <span class="crm-nav-label">All Leads</span>
+            <span class="crm-nav-label">{% if request.user.is_manager %}Team Leads{% else %}All Leads{% endif %}</span>
           </a>
         </li>
+        {% if request.user.is_admin %}
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:lead-create' %}"
              class="crm-nav-link {% if current_url == 'lead-create' %}active{% endif %}"
@@ -63,6 +64,7 @@
             <span class="crm-nav-label">Import Leads</span>
           </a>
         </li>
+        {% endif %}
       </ul>
     </div>
 
@@ -73,11 +75,12 @@
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:admission-list' %}"
              class="crm-nav-link {% if current_url == 'admission-list' or current_url == 'admission-detail' or current_url == 'admission-edit' %}active{% endif %}"
-             title="All Admissions">
+             title="{% if request.user.is_manager %}Team Admissions{% else %}All Admissions{% endif %}">
             <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="graduation-cap" %}</span>
-            <span class="crm-nav-label">All Admissions</span>
+            <span class="crm-nav-label">{% if request.user.is_manager %}Team Admissions{% else %}All Admissions{% endif %}</span>
           </a>
         </li>
+        {% if request.user.is_admin %}
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:admission-create' %}"
              class="crm-nav-link {% if current_url == 'admission-create' %}active{% endif %}"
@@ -86,6 +89,7 @@
             <span class="crm-nav-label">Record Admission</span>
           </a>
         </li>
+        {% endif %}
       </ul>
     </div>
 
@@ -109,6 +113,7 @@
             <span class="crm-nav-label">Call Recordings</span>
           </a>
         </li>
+        {% if request.user.is_admin %}
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:call-outcome-list' %}"
              class="crm-nav-link {% if active_nav == 'outcomes' %}active{% endif %}"
@@ -117,6 +122,7 @@
             <span class="crm-nav-label">Call Outcomes</span>
           </a>
         </li>
+        {% endif %}
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:followup-list' %}"
              class="crm-nav-link {% if active_nav == 'followups' %}active{% endif %}"
@@ -135,9 +141,18 @@
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:employee-list' %}"
              class="crm-nav-link {% if active_nav == 'employees' %}active{% endif %}"
-             title="Employees">
+             title="{% if request.user.is_manager %}My Assigned Callers{% else %}Employees{% endif %}">
             <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="user-check" %}</span>
-            <span class="crm-nav-label">Employees</span>
+            <span class="crm-nav-label">{% if request.user.is_manager %}My Callers{% else %}Employees{% endif %}</span>
+          </a>
+        </li>
+        {% if request.user.is_admin %}
+        <li class="crm-nav-item">
+          <a href="{% url 'webcrm:manager-list' %}"
+             class="crm-nav-link {% if active_nav == 'managers' %}active{% endif %}"
+             title="Managers">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="shield-check" %}</span>
+            <span class="crm-nav-label">Managers</span>
           </a>
         </li>
         <li class="crm-nav-item">
@@ -156,6 +171,7 @@
             <span class="crm-nav-label">Peer Appreciation</span>
           </a>
         </li>
+        {% endif %}
       </ul>
     </div>
 
@@ -171,6 +187,7 @@
             <span class="crm-nav-label">Reports</span>
           </a>
         </li>
+        {% if request.user.is_admin %}
         <li class="crm-nav-item">
           <a href="{% url 'webcrm:app-release-list' %}"
              class="crm-nav-link {% if active_nav == 'app_releases' %}active{% endif %}"
@@ -179,6 +196,7 @@
             <span class="crm-nav-label">App Updates</span>
           </a>
         </li>
+        {% endif %}
       </ul>
     </div>
   </nav>

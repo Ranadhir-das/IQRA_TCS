@@ -29,7 +29,7 @@
 
 <div class="row mb-4">
   <!-- Follow-up Summary Card -->
-  <div class="col-lg-7">
+  <div class="{% if request.user.is_admin %}col-lg-7{% else %}col-12{% endif %}">
     <div class="card" style="height: 100%;">
       <div class="card-header">
         <div class="card-header-title">Follow-up details</div>
@@ -87,6 +87,7 @@
     </div>
   </div>
 
+  {% if request.user.is_admin %}
   <!-- Admin Cancellation Control (Inactive Employee Policy) -->
   <div class="col-lg-5">
     <div class="card" style="height: 100%;">
@@ -134,6 +135,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 
 <!-- Chronological FollowUpEvent Audit History -->

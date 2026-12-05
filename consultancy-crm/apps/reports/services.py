@@ -1,5 +1,6 @@
 """PostgreSQL aggregation and export dataset builders for IQRA TCS reporting."""
 
+from collections.abc import Collection
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -97,8 +98,15 @@ def build_dashboard_summary(
     date_to: date | None = None,
     employee_id: int | None = None,
     period: dict | None = None,
+    allowed_employee_ids: Collection[int] | None = None,
 ) -> dict:
-    """Compute the complete Admin Dashboard Summary using bounded PostgreSQL queries."""
+    """Compute the complete Dashboard Summary using bounded PostgreSQL queries.
+
+    When ``allowed_employee_ids`` is provided (e.g. for a MANAGER user), every
+    lead, call, follow-up, workload, and assignment metric is strictly scoped
+    to that set of calling employee IDs (never leaking unassigned leads or
+    other teams' data).
+    """
     if period is None:
         period = resolve_kolkata_period(date_from=date_from, date_to=date_to)
     start_dt = period["start_dt"]
@@ -106,7 +114,15 @@ def build_dashboard_summary(
     today_midnight = period["today_midnight"]
     tomorrow_midnight = period["tomorrow_midnight"]
 
+    scoped_ids: list[int] | None = (
+        list(allowed_employee_ids) if allowed_employee_ids is not None else None
+    )
+
     # ── A. Leads (1 aggregate query) ─────────────────────────────────────────
+    leads_base_qs = Lead.objects.all()
+    if scoped_ids is not None:
+        leads_base_qs = leads_base_qs.filter(assigned_to_id__in=scoped_ids)
+
     lead_period_q = Q(created_at__gte=start_dt, created_at__lt=end_exclusive_dt)
     inactive_emp_owner_q = Q(
         assigned_to__role=User.Role.EMPLOYEE,
@@ -160,7 +176,7 @@ def build_dashboard_summary(
                 filter=emp_q & Q(is_archived=False, status=status_code),
             )
 
-    lead_totals = Lead.objects.aggregate(**lead_agg_kwargs)
+    lead_totals = leads_base_qs.aggregate(**lead_agg_kwargs)
 
     current_active_by_status = {
         status_code: lead_totals[f"active_status_{status_code}"]
@@ -202,6 +218,8 @@ def build_dashboard_summary(
         started_at__gte=start_dt,
         started_at__lt=end_exclusive_dt,
     )
+    if scoped_ids is not None:
+        calls_qs = calls_qs.filter(caller_id__in=scoped_ids)
     if employee_id is not None:
         calls_qs = calls_qs.filter(caller_id=employee_id)
 
@@ -260,6 +278,10 @@ def build_dashboard_summary(
     }
 
     # ── C. Follow-ups (1 aggregate query) ────────────────────────────────────
+    followups_base_qs = FollowUp.objects.all()
+    if scoped_ids is not None:
+        followups_base_qs = followups_base_qs.filter(owner_id__in=scoped_ids)
+
     emp_followup_filter = (
         Q(owner_id=employee_id) if employee_id is not None else Q()
     )
@@ -269,7 +291,7 @@ def build_dashboard_summary(
         owner__is_superuser=False,
         owner__is_active=False,
     )
-    followup_totals = FollowUp.objects.aggregate(
+    followup_totals = followups_base_qs.aggregate(
         pending_total=Count("id", filter=pending_q),
         overdue=Count(
             "id",
@@ -338,8 +360,14 @@ def build_dashboard_summary(
         owner=OuterRef("pk"),
         status=FollowUp.Status.PENDING,
     )
+    employees_base_qs = User.objects.filter(
+        role=User.Role.EMPLOYEE, is_superuser=False
+    )
+    if scoped_ids is not None:
+        employees_base_qs = employees_base_qs.filter(pk__in=scoped_ids)
+
     employee_totals = (
-        User.objects.filter(role=User.Role.EMPLOYEE, is_superuser=False)
+        employees_base_qs
         .annotate(
             _has_active_lead=Exists(has_active_lead_subq),
             _has_pending_followup=Exists(has_pending_followup_subq),
@@ -359,6 +387,13 @@ def build_dashboard_summary(
         )
     )
 
+    assign_base_qs = LeadAssignmentHistory.objects.all()
+    if scoped_ids is not None:
+        assign_base_qs = assign_base_qs.filter(
+            Q(previous_employee_id__in=scoped_ids)
+            | Q(new_employee_id__in=scoped_ids)
+        )
+
     assign_period_q = Q(changed_at__gte=start_dt, changed_at__lt=end_exclusive_dt)
     assign_agg_kwargs = {
         "assignments_changed_in_period": Count("id", filter=assign_period_q),
@@ -372,7 +407,7 @@ def build_dashboard_summary(
                 | Q(new_employee_id=employee_id)
             ),
         )
-    assignment_totals = LeadAssignmentHistory.objects.aggregate(
+    assignment_totals = assign_base_qs.aggregate(
         **assign_agg_kwargs
     )
 
@@ -426,9 +461,12 @@ def build_employee_performance_queryset(
     today_midnight: datetime,
     employee_id: int | None = None,
     is_active: bool | None = None,
+    allowed_employee_ids: Collection[int] | None = None,
 ) -> QuerySet[User]:
     """Return a non-superuser EMPLOYEE queryset annotated with current workload and period metrics."""
     qs = User.objects.filter(role=User.Role.EMPLOYEE, is_superuser=False)
+    if allowed_employee_ids is not None:
+        qs = qs.filter(pk__in=list(allowed_employee_ids))
     if employee_id is not None:
         qs = qs.filter(pk=employee_id)
     if is_active is not None:
@@ -561,8 +599,16 @@ def _enforce_export_row_limit(queryset: QuerySet) -> int:
     return total_rows
 
 
-def build_export_dataset(*, report_type: str, filters: dict) -> tuple[list[str], list[tuple], str]:
+def build_export_dataset(
+    *,
+    report_type: str,
+    filters: dict,
+    allowed_employee_ids: Collection[int] | None = None,
+) -> tuple[list[str], list[tuple], str]:
     """Build headers, row tuples, and base filename for the requested report_type."""
+    scoped_ids: list[int] | None = (
+        list(allowed_employee_ids) if allowed_employee_ids is not None else None
+    )
     period = resolve_kolkata_period(
         date_from=filters.get("date_from"),
         date_to=filters.get("date_to"),
@@ -580,6 +626,7 @@ def build_export_dataset(*, report_type: str, filters: dict) -> tuple[list[str],
             today_midnight=today_midnight,
             employee_id=filters.get("employee_id"),
             is_active=filters.get("is_active"),
+            allowed_employee_ids=scoped_ids,
         )
         _enforce_export_row_limit(qs)
         headers = [
@@ -636,6 +683,8 @@ def build_export_dataset(*, report_type: str, filters: dict) -> tuple[list[str],
             started_at__gte=start_dt,
             started_at__lt=end_exclusive_dt,
         )
+        if scoped_ids is not None:
+            qs = qs.filter(caller_id__in=scoped_ids)
         if filters.get("employee_id") is not None:
             qs = qs.filter(caller_id=filters["employee_id"])
         if filters.get("lead_id") is not None:
@@ -679,6 +728,8 @@ def build_export_dataset(*, report_type: str, filters: dict) -> tuple[list[str],
 
     if report_type == "leads":
         qs = Lead.objects.all()
+        if scoped_ids is not None:
+            qs = qs.filter(assigned_to_id__in=scoped_ids)
         archived = filters.get("archived", "false")
         if archived == "true":
             qs = qs.filter(is_archived=True)
@@ -819,6 +870,8 @@ def build_export_dataset(*, report_type: str, filters: dict) -> tuple[list[str],
 
     if report_type == "followups":
         qs = FollowUp.objects.all()
+        if scoped_ids is not None:
+            qs = qs.filter(owner_id__in=scoped_ids)
         if filters.get("date_from") is not None or filters.get("date_to") is not None:
             qs = qs.filter(
                 scheduled_at__gte=start_dt,

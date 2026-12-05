@@ -88,10 +88,14 @@ from .forms import (
     EmployeeRewardForm,
     LeadForm,
     LeadImportUploadForm,
+    ManagerCreateForm,
+    ManagerUpdateForm,
 )
 from .permissions import (
     crm_admin_required,
+    crm_staff_required,
     is_authorized_crm_admin,
+    is_authorized_crm_staff,
     require_GET_or_HEAD,
     require_POST_only,
 )
@@ -137,6 +141,68 @@ def _all_employees():
         role=User.Role.EMPLOYEE,
         is_superuser=False,
     ).order_by("-is_active", "username", "id")
+
+
+def _active_managers():
+    """Return active non-superuser MANAGER accounts ordered by username."""
+    return User.objects.filter(
+        role=User.Role.MANAGER,
+        is_active=True,
+        is_superuser=False,
+    ).order_by("username")
+
+
+def _all_managers():
+    """Return all non-superuser MANAGER accounts ordered by active status then username."""
+    return User.objects.filter(
+        role=User.Role.MANAGER,
+        is_superuser=False,
+    ).order_by("-is_active", "username", "id")
+
+
+def _scoped_employee_ids(user) -> list[int] | None:
+    """Return None for unrestricted ADMIN access, or assigned caller IDs for MANAGER.
+
+    Every ``@crm_staff_required`` view MUST call this helper and apply the
+    returned ID list to every queryset and object lookup when it is not None.
+    """
+    if user.is_admin:
+        return None
+    if user.is_manager:
+        return list(
+            User.objects.filter(
+                role=User.Role.EMPLOYEE,
+                is_superuser=False,
+                manager_id=user.pk,
+            ).values_list("id", flat=True)
+        )
+    return []
+
+
+def _scoped_employees(user):
+    """Return all calling employees for ADMIN, or strictly assigned callers for MANAGER."""
+    scoped_ids = _scoped_employee_ids(user)
+    qs = _all_employees()
+    if scoped_ids is not None:
+        qs = qs.filter(pk__in=scoped_ids)
+    return qs
+
+
+def _resolve_manager_from_post(raw_manager_id: str) -> tuple[User | None, str | None]:
+    """Validate optional ``manager_id`` POST input for assigning a caller's manager."""
+    cleaned = (raw_manager_id or "").strip()
+    if not cleaned:
+        return None, None
+    if not cleaned.isdigit():
+        return None, "Invalid manager selection."
+    manager = User.objects.filter(
+        pk=int(cleaned),
+        role=User.Role.MANAGER,
+        is_superuser=False,
+    ).first()
+    if manager is None:
+        return None, "Selected manager account does not exist."
+    return manager, None
 
 
 def _paginate(request, queryset, per_page: int = 20):
@@ -222,8 +288,8 @@ def _render_login_error(
 
 
 def login_view(request):
-    """GET/POST /crm/login/ — Session login for active ADMIN and superuser accounts."""
-    if is_authorized_crm_admin(getattr(request, "user", None)):
+    """GET/POST /crm/login/ — Session login for active ADMIN, superuser, and MANAGER accounts."""
+    if is_authorized_crm_staff(getattr(request, "user", None)):
         return redirect(_safe_next_url(request))
 
     next_url = request.GET.get("next", "")
@@ -623,9 +689,10 @@ def _build_dashboard_analytics(
     }
 
 
-@crm_admin_required
+@crm_staff_required
 def dashboard_view(request):
-    """GET /crm/ — Organization-wide and period CRM analytics dashboard."""
+    """GET /crm/ — Organization-wide (Admin) or team-scoped (Manager) CRM analytics dashboard."""
+    scoped_ids = _scoped_employee_ids(request.user)
     raw_filters = {}
     for key in ("date_from", "date_to", "employee_id"):
         val = (request.GET.get(key) or "").strip()
@@ -640,17 +707,31 @@ def dashboard_view(request):
         filter_errors = _format_drf_error(DRFValidationError(serializer.errors))
         validated = {}
 
+    if (
+        scoped_ids is not None
+        and validated.get("employee_id") is not None
+        and validated["employee_id"] not in scoped_ids
+    ):
+        raise DjangoPermissionDenied(
+            "You can only inspect callers assigned to your team."
+        )
+
     period = resolve_kolkata_period(
         date_from=validated.get("date_from"),
         date_to=validated.get("date_to"),
     )
-    summary = build_dashboard_summary(**validated, period=period)
+    summary = build_dashboard_summary(
+        **validated,
+        period=period,
+        allowed_employee_ids=scoped_ids,
+    )
     employee_performance = list(
         build_employee_performance_queryset(
             start_dt=period["start_dt"],
             end_exclusive_dt=period["end_exclusive_dt"],
             today_midnight=period["today_midnight"],
             employee_id=validated.get("employee_id"),
+            allowed_employee_ids=scoped_ids,
         )[:10]
     )
     for emp in employee_performance:
@@ -671,6 +752,9 @@ def dashboard_view(request):
         .filter(is_archived=False)
         .order_by("-created_at", "-id")
     )
+    if scoped_ids is not None:
+        recent_calls_qs = recent_calls_qs.filter(caller_id__in=scoped_ids)
+        recent_leads_qs = recent_leads_qs.filter(assigned_to_id__in=scoped_ids)
     if validated.get("employee_id"):
         recent_calls_qs = recent_calls_qs.filter(caller_id=validated["employee_id"])
         recent_leads_qs = recent_leads_qs.filter(assigned_to_id=validated["employee_id"])
@@ -702,7 +786,8 @@ def dashboard_view(request):
         "employee_performance": employee_performance,
         "recent_calls": list(recent_calls_qs[:6]),
         "recent_leads": list(recent_leads_qs[:6]),
-        "employees": _all_employees(),
+        "employees": _scoped_employees(request.user),
+        "scoped_employee_ids": set(scoped_ids) if scoped_ids is not None else None,
         "selected_date_from": summary["period"]["date_from"],
         "selected_date_to": summary["period"]["date_to"],
         "selected_employee_id": validated.get("employee_id"),
@@ -716,10 +801,13 @@ def dashboard_view(request):
 
 # ─── 3. Lead Management Views ─────────────────────────────────────────────────
 
-@crm_admin_required
+@crm_staff_required
 def lead_list_view(request):
-    """GET /crm/leads/ — Search, filter, paginate, and bulk-assign leads."""
+    """GET /crm/leads/ — Search, filter, paginate (Admin: all + bulk-assign; Manager: assigned callers only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
     qs = Lead.objects.select_related("assigned_to", "created_by")
+    if scoped_ids is not None:
+        qs = qs.filter(assigned_to_id__in=scoped_ids)
 
     archived = (request.GET.get("archived") or "false").strip().lower()
     if archived not in {"true", "false", "all"}:
@@ -736,7 +824,9 @@ def lead_list_view(request):
         status_filter = ""
 
     unassigned = (request.GET.get("unassigned") or "").strip().lower()
-    if unassigned == "true":
+    if scoped_ids is not None:
+        unassigned = ""
+    elif unassigned == "true":
         qs = qs.filter(assigned_to__isnull=True)
     elif unassigned == "false":
         qs = qs.filter(assigned_to__isnull=False)
@@ -747,7 +837,10 @@ def lead_list_view(request):
     selected_assigned_to = None
     if assigned_to_raw.isdigit() and int(assigned_to_raw) >= 1:
         selected_assigned_to = int(assigned_to_raw)
-        qs = qs.filter(assigned_to_id=selected_assigned_to)
+        if scoped_ids is not None and selected_assigned_to not in scoped_ids:
+            qs = qs.none()
+        else:
+            qs = qs.filter(assigned_to_id=selected_assigned_to)
 
     search_term = (request.GET.get("search") or "").strip()
     if search_term:
@@ -772,8 +865,8 @@ def lead_list_view(request):
         "active_nav": "leads",
         "page_obj": page_obj,
         "lead_statuses": Lead.Status.choices,
-        "employees": _all_employees(),
-        "active_employees": _active_employees(),
+        "employees": _scoped_employees(request.user),
+        "active_employees": _active_employees() if request.user.is_admin else User.objects.none(),
         "filters": {
             "search": search_term,
             "status": status_filter,
@@ -843,41 +936,43 @@ def lead_create_view(request):
     )
 
 
-@crm_admin_required
+@crm_staff_required
 def lead_detail_view(request, pk: int):
-    """GET /crm/leads/<pk>/ — Lead detail, assignment controls, call & follow-up history."""
+    """GET /crm/leads/<pk>/ — Lead detail, call & follow-up history (Admin: all + mutations; Manager: team-scoped read-only)."""
     from apps.admissions.models import Admission
 
-    lead = get_object_or_404(
-        Lead.objects.select_related("assigned_to", "created_by"),
-        pk=pk,
-    )
+    scoped_ids = _scoped_employee_ids(request.user)
+    lead_qs = Lead.objects.select_related("assigned_to", "created_by")
+    if scoped_ids is not None:
+        lead_qs = lead_qs.filter(assigned_to_id__in=scoped_ids)
+    lead = get_object_or_404(lead_qs, pk=pk)
+
     assignment_history = list(
         LeadAssignmentHistory.objects.filter(lead=lead)
         .select_related("previous_employee", "new_employee", "changed_by")
         .order_by("-changed_at", "-id")[:50]
     )
-    calls = list(
-        Call.objects.filter(lead=lead)
-        .order_by("-started_at", "-id")[:50]
-    )
-    follow_ups = list(
-        FollowUp.objects.filter(lead=lead)
-        .select_related("owner")
-        .order_by("scheduled_at", "id")[:50]
-    )
-    active_admission = (
-        Admission.objects.filter(lead=lead, status=Admission.Status.CONFIRMED)
-        .select_related("caller")
-        .first()
-    )
+    calls_qs = Call.objects.filter(lead=lead)
+    followups_qs = FollowUp.objects.filter(lead=lead).select_related("owner")
+    admissions_qs = Admission.objects.filter(
+        lead=lead, status=Admission.Status.CONFIRMED
+    ).select_related("caller")
+    if scoped_ids is not None:
+        calls_qs = calls_qs.filter(caller_id__in=scoped_ids)
+        followups_qs = followups_qs.filter(owner_id__in=scoped_ids)
+        admissions_qs = admissions_qs.filter(caller_id__in=scoped_ids)
+
+    calls = list(calls_qs.order_by("-started_at", "-id")[:50])
+    follow_ups = list(followups_qs.order_by("scheduled_at", "id")[:50])
+    active_admission = admissions_qs.first()
+
     return render(
         request,
         "webcrm/leads/detail.html",
         {
             "active_nav": "leads",
             "lead": lead,
-            "active_employees": _active_employees(),
+            "active_employees": _active_employees() if request.user.is_admin else User.objects.none(),
             "assignment_history": assignment_history,
             "calls": calls,
             "follow_ups": follow_ups,
@@ -1316,9 +1411,10 @@ def _get_non_superuser_employee_or_404(pk: int) -> User:
         raise Http404("Employee not found.") from None
 
 
-@crm_admin_required
+@crm_staff_required
 def employee_list_view(request):
-    """GET /crm/employees/ — List non-superuser employees with workload & period performance."""
+    """GET /crm/employees/ — List calling employees (Admin: all; Manager: assigned callers only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
     is_active_raw = (request.GET.get("is_active") or "").strip().lower()
     is_active_filter = None
     if is_active_raw == "true":
@@ -1329,6 +1425,7 @@ def employee_list_view(request):
         is_active_raw = ""
 
     search_term = (request.GET.get("search") or "").strip()
+    manager_filter_raw = (request.GET.get("manager_id") or "").strip() if request.user.is_admin else ""
 
     period = resolve_kolkata_period()
     qs = build_employee_performance_queryset(
@@ -1336,7 +1433,16 @@ def employee_list_view(request):
         end_exclusive_dt=period["end_exclusive_dt"],
         today_midnight=period["today_midnight"],
         is_active=is_active_filter,
-    )
+        allowed_employee_ids=scoped_ids,
+    ).select_related("manager")
+
+    if manager_filter_raw == "unassigned":
+        qs = qs.filter(manager__isnull=True)
+    elif manager_filter_raw.isdigit() and int(manager_filter_raw) >= 1:
+        qs = qs.filter(manager_id=int(manager_filter_raw))
+    else:
+        manager_filter_raw = ""
+
     if search_term:
         qs = qs.filter(
             Q(username__icontains=search_term)
@@ -1390,9 +1496,11 @@ def employee_list_view(request):
             "page_obj": page_obj,
             "period": period,
             "current_appreciation_month": current_appreciation_month,
+            "managers": _all_managers() if request.user.is_admin else User.objects.none(),
             "filters": {
                 "is_active": is_active_raw,
                 "search": search_term,
+                "manager_id": manager_filter_raw,
             },
         },
     )
@@ -1404,6 +1512,7 @@ def employee_create_view(request):
     form_data = {}
     errors = None
     if request.method == "POST":
+        manager_id_raw = (request.POST.get("manager_id") or "").strip()
         form_data = {
             "username": request.POST.get("username", "").strip(),
             "email": request.POST.get("email", "").strip(),
@@ -1412,16 +1521,25 @@ def employee_create_view(request):
             "phone": request.POST.get("phone", "").strip(),
             "designation": request.POST.get("designation", "").strip(),
             "password": request.POST.get("password", ""),
+            "manager_id": manager_id_raw,
         }
-        serializer = EmployeeCreateSerializer(data=form_data)
-        if serializer.is_valid():
+        manager_obj, manager_error = _resolve_manager_from_post(manager_id_raw)
+        serializer_payload = {k: v for k, v in form_data.items() if k != "manager_id"}
+        serializer = EmployeeCreateSerializer(data=serializer_payload)
+        if manager_error:
+            errors = manager_error
+        elif serializer.is_valid():
             employee = serializer.save()
+            if manager_obj is not None:
+                employee.manager = manager_obj
+                employee.save(update_fields=["manager", "updated_at"])
             messages.success(
                 request,
                 f"Employee '{employee.username}' created successfully.",
             )
             return redirect("webcrm:employee-detail", pk=employee.pk)
-        errors = _format_drf_error(DRFValidationError(serializer.errors))
+        else:
+            errors = _format_drf_error(DRFValidationError(serializer.errors))
 
     return render(
         request,
@@ -1429,6 +1547,7 @@ def employee_create_view(request):
         {
             "active_nav": "employees",
             "form_data": form_data,
+            "managers": _active_managers(),
             "errors": errors,
         },
         status=400 if errors else 200,
@@ -1439,6 +1558,7 @@ def _build_employee_detail_context(
     employee: User,
     *,
     password_error: str | None = None,
+    include_admin_controls: bool = True,
 ) -> dict:
     """Build complete template context for employee detail and error re-renders."""
     period = resolve_kolkata_period()
@@ -1514,6 +1634,7 @@ def _build_employee_detail_context(
         EmployeeReward.objects.filter(employee=employee)
         .order_by("-created_at", "-id")[:10]
     )
+    managers_qs = _all_managers() if include_admin_controls else User.objects.none()
     context = {
         "active_nav": "employees",
         "employee": employee,
@@ -1527,21 +1648,33 @@ def _build_employee_detail_context(
         "recent_admissions": recent_admissions,
         "recognition_summary": recognition_summary,
         "recent_rewards": recent_rewards,
-        "reward_categories": EmployeeReward.Category.choices,
+        "reward_categories": EmployeeReward.Category.choices if include_admin_controls else (),
+        "managers": managers_qs,
     }
     if password_error is not None:
         context["password_error"] = password_error
     return context
 
 
-@crm_admin_required
+@crm_staff_required
 def employee_detail_view(request, pk: int):
-    """GET /crm/employees/<pk>/ — Employee profile, workload, performance, and password reset controls."""
-    employee = _get_non_superuser_employee_or_404(pk)
+    """GET /crm/employees/<pk>/ — Employee profile, workload & performance (Manager: assigned callers only, read-only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
+    qs = _employee_queryset().select_related("manager")
+    if scoped_ids is not None:
+        qs = qs.filter(pk__in=scoped_ids)
+    try:
+        employee = qs.get(pk=pk)
+    except User.DoesNotExist:
+        raise Http404("Employee not found.") from None
+
     return render(
         request,
         "webcrm/employees/detail.html",
-        _build_employee_detail_context(employee),
+        _build_employee_detail_context(
+            employee,
+            include_admin_controls=request.user.is_admin,
+        ),
     )
 
 
@@ -1558,13 +1691,27 @@ def employee_edit_view(request, pk: int):
         "designation": request.POST.get("designation", "").strip(),
     }
 
+    has_manager_field = "manager_id" in request.POST
+    manager_obj = None
+    if has_manager_field:
+        manager_obj, manager_error = _resolve_manager_from_post(
+            request.POST.get("manager_id", "")
+        )
+        if manager_error:
+            messages.error(request, manager_error)
+            return redirect("webcrm:employee-detail", pk=employee.pk)
+
     serializer = EmployeeUpdateSerializer(employee, data=payload, partial=True)
     if not serializer.is_valid():
         err_text = _format_drf_error(DRFValidationError(serializer.errors))
         messages.error(request, err_text)
         return redirect("webcrm:employee-detail", pk=employee.pk)
 
-    serializer.save()
+    updated = serializer.save()
+    if has_manager_field and updated.manager_id != (manager_obj.pk if manager_obj else None):
+        updated.manager = manager_obj
+        updated.save(update_fields=["manager", "updated_at"])
+
     messages.success(request, f"Profile for '{employee.username}' updated.")
     return redirect("webcrm:employee-detail", pk=employee.pk)
 
@@ -1680,17 +1827,23 @@ def _format_audio_duration(total_seconds: int | None) -> str:
     return f"{secs}s"
 
 
-@crm_admin_required
+@crm_staff_required
 @require_GET_or_HEAD
 def call_list_view(request):
-    """GET /crm/calls/ — Read-only organization-wide call history using immutable snapshots."""
+    """GET /crm/calls/ — Read-only call history (Admin: org-wide; Manager: assigned callers only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
     qs = Call.objects.select_related("lead", "recording")
+    if scoped_ids is not None:
+        qs = qs.filter(caller_id__in=scoped_ids)
 
     employee_id_raw = (request.GET.get("employee_id") or "").strip()
     selected_employee_id = None
     if employee_id_raw.isdigit() and int(employee_id_raw) >= 1:
         selected_employee_id = int(employee_id_raw)
-        qs = qs.filter(caller_id=selected_employee_id)
+        if scoped_ids is not None and selected_employee_id not in scoped_ids:
+            qs = qs.none()
+        else:
+            qs = qs.filter(caller_id=selected_employee_id)
 
     lead_id_raw = (request.GET.get("lead_id") or "").strip()
     selected_lead_id = None
@@ -1750,7 +1903,7 @@ def call_list_view(request):
         {
             "active_nav": "calls",
             "page_obj": page_obj,
-            "employees": _all_employees(),
+            "employees": _scoped_employees(request.user),
             "outcomes": CallOutcome.objects.order_by("display_order", "label", "id"),
             "filters": {
                 "employee_id": selected_employee_id,
@@ -1765,24 +1918,26 @@ def call_list_view(request):
     )
 
 
-@crm_admin_required
+@crm_staff_required
 @require_GET_or_HEAD
 def call_detail_view(request, pk: int):
     """GET /crm/calls/<pk>/ — Read-only detail for a single historical call record."""
-    call = get_object_or_404(
-        Call.objects.select_related("lead", "outcome", "recording"),
-        pk=pk,
-    )
+    scoped_ids = _scoped_employee_ids(request.user)
+    call_qs = Call.objects.select_related("lead", "outcome", "recording")
+    if scoped_ids is not None:
+        call_qs = call_qs.filter(caller_id__in=scoped_ids)
+    call = get_object_or_404(call_qs, pk=pk)
+
     try:
         recording = call.recording
     except CallRecording.DoesNotExist:
         recording = None
 
-    follow_ups = list(
-        FollowUp.objects.filter(call=call)
-        .select_related("lead", "owner")
-        .order_by("scheduled_at", "id")
-    )
+    followups_qs = FollowUp.objects.filter(call=call).select_related("lead", "owner")
+    if scoped_ids is not None:
+        followups_qs = followups_qs.filter(owner_id__in=scoped_ids)
+    follow_ups = list(followups_qs.order_by("scheduled_at", "id"))
+
     return render(
         request,
         "webcrm/calls/detail.html",
@@ -1801,29 +1956,36 @@ def call_detail_view(request, pk: int):
     )
 
 
-@crm_admin_required
+@crm_staff_required
 @require_GET_or_HEAD
 def call_recording_stream_view(request, pk: int):
-    """GET /crm/calls/<pk>/recording/ — Authenticated Admin audio stream / download."""
-    recording = get_object_or_404(
-        CallRecording.objects.select_related("call"),
-        call_id=pk,
-    )
+    """GET /crm/calls/<pk>/recording/ — Authenticated audio stream / download (Manager: assigned callers only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
+    rec_qs = CallRecording.objects.select_related("call")
+    if scoped_ids is not None:
+        rec_qs = rec_qs.filter(call__caller_id__in=scoped_ids)
+    recording = get_object_or_404(rec_qs, call_id=pk)
     download = (request.GET.get("download") or "").strip().lower() in {"1", "true", "yes"}
     return build_recording_stream_response(recording, request=request, download=download)
 
 
-@crm_admin_required
+@crm_staff_required
 @require_GET_or_HEAD
 def recording_list_view(request):
-    """GET /crm/recordings/ — Dedicated Admin Call Recordings player & library."""
+    """GET /crm/recordings/ — Call Recordings library & player (Admin: all; Manager: assigned callers only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
     qs = CallRecording.objects.select_related("call", "call__lead", "uploaded_by")
+    if scoped_ids is not None:
+        qs = qs.filter(call__caller_id__in=scoped_ids)
 
     employee_id_raw = (request.GET.get("employee_id") or "").strip()
     selected_employee_id = None
     if employee_id_raw.isdigit() and int(employee_id_raw) >= 1:
         selected_employee_id = int(employee_id_raw)
-        qs = qs.filter(call__caller_id=selected_employee_id)
+        if scoped_ids is not None and selected_employee_id not in scoped_ids:
+            qs = qs.none()
+        else:
+            qs = qs.filter(call__caller_id=selected_employee_id)
 
     outcome_code = (request.GET.get("outcome_code") or "").strip()
     if outcome_code:
@@ -1861,10 +2023,13 @@ def recording_list_view(request):
 
     today_ist = timezone.localdate()
     today_period = resolve_kolkata_period(date_from=today_ist, date_to=today_ist)
-    today_count = CallRecording.objects.filter(
+    today_qs = CallRecording.objects.filter(
         created_at__gte=today_period["start_dt"],
         created_at__lt=today_period["end_exclusive_dt"],
-    ).count()
+    )
+    if scoped_ids is not None:
+        today_qs = today_qs.filter(call__caller_id__in=scoped_ids)
+    today_count = today_qs.count()
 
     totals = qs.aggregate(
         total_bytes=Sum("file_size"),
@@ -1893,7 +2058,7 @@ def recording_list_view(request):
         {
             "active_nav": "recordings",
             "page_obj": page_obj,
-            "employees": _all_employees(),
+            "employees": _scoped_employees(request.user),
             "outcomes": CallOutcome.objects.order_by("display_order", "label", "id"),
             "summary": {
                 "total_count": page_obj.paginator.count,
@@ -1988,14 +2153,17 @@ def call_outcome_update_view(request, pk: int):
 
 # ─── 6. Follow-up Management Views ────────────────────────────────────────────
 
-@crm_admin_required
+@crm_staff_required
 def followup_list_view(request):
-    """GET /crm/follow-ups/ — Organization-wide follow-up list with due_state & status views."""
+    """GET /crm/follow-ups/ — Follow-up list (Admin: org-wide; Manager: assigned callers only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
     period = resolve_kolkata_period()
     today_midnight = period["today_midnight"]
     tomorrow_midnight = period["tomorrow_midnight"]
 
     qs = FollowUp.objects.select_related("lead", "owner", "call")
+    if scoped_ids is not None:
+        qs = qs.filter(owner_id__in=scoped_ids)
 
     due_state = (request.GET.get("due_state") or "").strip().lower()
     status_filter = (request.GET.get("status") or "").strip().upper()
@@ -2023,7 +2191,10 @@ def followup_list_view(request):
     selected_employee_id = None
     if employee_id_raw.isdigit() and int(employee_id_raw) >= 1:
         selected_employee_id = int(employee_id_raw)
-        qs = qs.filter(owner_id=selected_employee_id)
+        if scoped_ids is not None and selected_employee_id not in scoped_ids:
+            qs = qs.none()
+        else:
+            qs = qs.filter(owner_id=selected_employee_id)
 
     lead_id_raw = (request.GET.get("lead_id") or "").strip()
     selected_lead_id = None
@@ -2060,7 +2231,7 @@ def followup_list_view(request):
         {
             "active_nav": "followups",
             "page_obj": page_obj,
-            "employees": _all_employees(),
+            "employees": _scoped_employees(request.user),
             "followup_statuses": FollowUp.Status.choices,
             "today_midnight": today_midnight,
             "tomorrow_midnight": tomorrow_midnight,
@@ -2076,20 +2247,23 @@ def followup_list_view(request):
     )
 
 
-@crm_admin_required
+@crm_staff_required
 def followup_detail_view(request, pk: int):
-    """GET /crm/follow-ups/<pk>/ — Follow-up detail, audit event history, and inactive-owner cancellation."""
-    followup = get_object_or_404(
-        FollowUp.objects.select_related("lead", "owner", "call"),
-        pk=pk,
-    )
+    """GET /crm/follow-ups/<pk>/ — Follow-up detail (Admin: any + cancel; Manager: assigned callers only, read-only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
+    fu_qs = FollowUp.objects.select_related("lead", "owner", "call")
+    if scoped_ids is not None:
+        fu_qs = fu_qs.filter(owner_id__in=scoped_ids)
+    followup = get_object_or_404(fu_qs, pk=pk)
+
     events = list(
         FollowUpEvent.objects.filter(follow_up=followup)
         .select_related("actor")
         .order_by("created_at", "id")
     )
     can_admin_cancel = (
-        followup.status == FollowUp.Status.PENDING
+        request.user.is_admin
+        and followup.status == FollowUp.Status.PENDING
         and not followup.owner.is_active
     )
     return render(
@@ -2153,9 +2327,10 @@ def followup_cancel_view(request, pk: int):
 
 # ─── 7. Reports & Export Views ────────────────────────────────────────────────
 
-@crm_admin_required
+@crm_staff_required
 def reports_hub_view(request):
-    """GET /crm/reports/ — Interactive reporting center & export launcher."""
+    """GET /crm/reports/ — Interactive reporting center (Admin: org-wide; Manager: assigned callers only)."""
+    scoped_ids = _scoped_employee_ids(request.user)
     report_type = (request.GET.get("report_type") or "employee_performance").strip()
     if report_type not in {"employee_performance", "calls", "leads", "followups"}:
         report_type = "employee_performance"
@@ -2179,10 +2354,19 @@ def reports_hub_view(request):
         filters = dict(serializer.validated_data)
         filters.pop("report_type", None)
         filters.pop("export_format", None)
+        if (
+            scoped_ids is not None
+            and filters.get("employee_id") is not None
+            and filters["employee_id"] not in scoped_ids
+        ):
+            raise DjangoPermissionDenied(
+                "You can only run reports for callers assigned to your team."
+            )
         try:
             headers, rows, _ = build_export_dataset(
                 report_type=report_type,
                 filters=filters,
+                allowed_employee_ids=scoped_ids,
             )
             preview_headers = headers
             total_matching_rows = len(rows)
@@ -2204,7 +2388,7 @@ def reports_hub_view(request):
             "active_nav": "reports",
             "report_type": report_type,
             "period": period,
-            "employees": _all_employees(),
+            "employees": _scoped_employees(request.user),
             "outcomes": CallOutcome.objects.order_by("display_order", "label", "id"),
             "lead_statuses": Lead.Status.choices,
             "followup_statuses": FollowUp.Status.choices,
@@ -2218,9 +2402,10 @@ def reports_hub_view(request):
     )
 
 
-@crm_admin_required
+@crm_staff_required
 def reports_export_view(request):
-    """GET /crm/reports/export/ — Download CSV or XLSX report using apps.reports services."""
+    """GET /crm/reports/export/ — Download CSV or XLSX report (Manager: strictly scoped to assigned callers)."""
+    scoped_ids = _scoped_employee_ids(request.user)
     allowed_fields = ReportExportFilterSerializer.allowed_fields
     unknown = set(request.GET) - allowed_fields
     if unknown:
@@ -2250,10 +2435,20 @@ def reports_export_view(request):
     report_type = filters.pop("report_type")
     export_format = filters.pop("export_format", "csv")
 
+    if (
+        scoped_ids is not None
+        and filters.get("employee_id") is not None
+        and filters["employee_id"] not in scoped_ids
+    ):
+        raise DjangoPermissionDenied(
+            "You can only export reports for callers assigned to your team."
+        )
+
     try:
         headers, rows, filename_base = build_export_dataset(
             report_type=report_type,
             filters=filters,
+            allowed_employee_ids=scoped_ids,
         )
     except DRFValidationError as exc:
         return HttpResponseBadRequest(_format_drf_error(exc))
@@ -2517,7 +2712,7 @@ def app_release_mandatory_toggle_view(request, pk: int):
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _build_filtered_admissions_queryset(request):
+def _build_filtered_admissions_queryset(request, *, allowed_caller_ids: list[int] | None = None):
     """Parse and apply admission filter params for both list and export views."""
     from apps.admissions.api.serializers import AdmissionFilterSerializer
     from apps.admissions.api.views import _apply_admission_filters
@@ -2551,23 +2746,34 @@ def _build_filtered_admissions_queryset(request):
             filter_error = _format_drf_error(DRFValidationError(serializer.errors))
 
     qs = Admission.objects.select_related("caller", "lead", "created_by", "paid_by")
+    if allowed_caller_ids is not None:
+        qs = qs.filter(caller_id__in=allowed_caller_ids)
+        if (
+            validated.get("caller_id") is not None
+            and validated["caller_id"] not in allowed_caller_ids
+        ):
+            qs = qs.none()
     if validated:
         qs = _apply_admission_filters(qs, validated)
     qs = qs.order_by("-admission_date", "-created_at", "-id")
     return qs, raw, validated, filter_error
 
 
-@crm_admin_required
+@crm_staff_required
 @require_GET_or_HEAD
 def admission_list_view(request):
-    """GET /crm/admissions/ — Admissions ledger, caller incentive summary, and payout actions."""
+    """GET /crm/admissions/ — Admissions ledger (Admin: all + payouts; Manager: assigned callers only, read-only)."""
     from apps.admissions.models import Admission
     from apps.admissions.services import (
         build_admissions_summary,
         build_caller_payout_breakdown,
     )
 
-    qs, raw_filters, validated_filters, filter_error = _build_filtered_admissions_queryset(request)
+    scoped_ids = _scoped_employee_ids(request.user)
+    qs, raw_filters, validated_filters, filter_error = _build_filtered_admissions_queryset(
+        request,
+        allowed_caller_ids=scoped_ids,
+    )
     summary = build_admissions_summary(queryset=qs)
     caller_breakdown = build_caller_payout_breakdown(qs)
     page_obj = _paginate(request, qs, per_page=20)
@@ -2580,7 +2786,7 @@ def admission_list_view(request):
             "page_obj": page_obj,
             "summary": summary,
             "caller_breakdown": caller_breakdown,
-            "employees": _all_employees(),
+            "employees": _scoped_employees(request.user),
             "status_choices": Admission.Status.choices,
             "payout_status_choices": Admission.PayoutStatus.choices,
             "source_type_choices": Admission.SourceType.choices,
@@ -2743,18 +2949,20 @@ def admission_create_view(request):
     )
 
 
-@crm_admin_required
+@crm_staff_required
 @require_GET_or_HEAD
 def admission_detail_view(request, pk: int):
-    """GET /crm/admissions/<pk>/ — Admission dossier, caller payout settlement, and audit log."""
+    """GET /crm/admissions/<pk>/ — Admission dossier (Admin: any + settlement; Manager: assigned callers only, read-only)."""
     from apps.admissions.models import Admission
 
-    admission = get_object_or_404(
-        Admission.objects.select_related(
-            "caller", "lead", "created_by", "paid_by", "cancelled_by"
-        ).prefetch_related("events"),
-        pk=pk,
-    )
+    scoped_ids = _scoped_employee_ids(request.user)
+    adm_qs = Admission.objects.select_related(
+        "caller", "lead", "created_by", "paid_by", "cancelled_by"
+    ).prefetch_related("events")
+    if scoped_ids is not None:
+        adm_qs = adm_qs.filter(caller_id__in=scoped_ids)
+    admission = get_object_or_404(adm_qs, pk=pk)
+
     return render(
         request,
         "webcrm/admissions/detail.html",
@@ -3198,3 +3406,404 @@ def recognition_export_view(request):
     response = HttpResponse(content, content_type=content_type)
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Manager Accounts & Caller Team Assignment (/crm/managers/) — Admin Only
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _get_non_superuser_manager_or_404(pk: int) -> User:
+    try:
+        return User.objects.get(
+            pk=pk,
+            role=User.Role.MANAGER,
+            is_superuser=False,
+        )
+    except User.DoesNotExist:
+        raise Http404("Manager not found.") from None
+
+
+def _build_manager_detail_context(
+    manager: User,
+    *,
+    password_error: str | None = None,
+) -> dict:
+    """Build full template context for Admin manager detail view."""
+    period = resolve_kolkata_period()
+    assigned_callers = list(
+        build_employee_performance_queryset(
+            start_dt=period["start_dt"],
+            end_exclusive_dt=period["end_exclusive_dt"],
+            today_midnight=period["today_midnight"],
+            allowed_employee_ids=list(
+                User.objects.filter(
+                    role=User.Role.EMPLOYEE,
+                    is_superuser=False,
+                    manager=manager,
+                ).values_list("id", flat=True)
+            ),
+        )
+    )
+    assigned_ids = {emp.pk for emp in assigned_callers}
+    team_summary = {
+        "assigned_callers_count": len(assigned_callers),
+        "active_callers_count": sum(1 for emp in assigned_callers if emp.is_active),
+        "active_leads_count": sum(emp.assigned_active_leads_count for emp in assigned_callers),
+        "calls_30d_count": sum(emp.calls_count for emp in assigned_callers),
+        "pending_followups_count": sum(emp.pending_followups_count for emp in assigned_callers),
+    }
+
+    all_callers = list(
+        User.objects.filter(role=User.Role.EMPLOYEE, is_superuser=False)
+        .select_related("manager")
+        .order_by("-is_active", "username", "id")
+    )
+    # Sort so callers currently assigned to this manager appear first, then unassigned, then others
+    all_callers.sort(
+        key=lambda u: (
+            0 if u.manager_id == manager.pk else (1 if u.manager_id is None else 2),
+            0 if u.is_active else 1,
+            u.username.lower(),
+        )
+    )
+
+    context = {
+        "active_nav": "managers",
+        "manager": manager,
+        "period": period,
+        "assigned_callers": assigned_callers,
+        "assigned_caller_ids": assigned_ids,
+        "all_callers": all_callers,
+        "team_summary": team_summary,
+    }
+    if password_error is not None:
+        context["password_error"] = password_error
+    return context
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def manager_list_view(request):
+    """GET /crm/managers/ — List all non-superuser MANAGER accounts with team metrics."""
+    is_active_raw = (request.GET.get("is_active") or "").strip().lower()
+    qs = _all_managers()
+    if is_active_raw == "true":
+        qs = qs.filter(is_active=True)
+    elif is_active_raw == "false":
+        qs = qs.filter(is_active=False)
+    else:
+        is_active_raw = ""
+
+    search_term = (request.GET.get("search") or "").strip()
+    if search_term:
+        qs = qs.filter(
+            Q(username__icontains=search_term)
+            | Q(first_name__icontains=search_term)
+            | Q(last_name__icontains=search_term)
+            | Q(email__icontains=search_term)
+            | Q(phone__icontains=search_term)
+            | Q(designation__icontains=search_term)
+        )
+
+    page_obj = _paginate(request, qs, per_page=20)
+    period = resolve_kolkata_period()
+    manager_ids = [mgr.pk for mgr in page_obj.object_list]
+
+    caller_counts_map: dict[int, tuple[int, int]] = {}
+    leads_counts_map: dict[int, int] = {}
+    calls_counts_map: dict[int, int] = {}
+
+    if manager_ids:
+        for row in (
+            User.objects.filter(
+                role=User.Role.EMPLOYEE,
+                is_superuser=False,
+                manager_id__in=manager_ids,
+            )
+            .values("manager_id")
+            .annotate(
+                total_callers=Count("id"),
+                active_callers=Count("id", filter=Q(is_active=True)),
+            )
+        ):
+            caller_counts_map[row["manager_id"]] = (
+                int(row["total_callers"] or 0),
+                int(row["active_callers"] or 0),
+            )
+
+        for row in (
+            Lead.objects.filter(
+                is_archived=False,
+                assigned_to__role=User.Role.EMPLOYEE,
+                assigned_to__is_superuser=False,
+                assigned_to__manager_id__in=manager_ids,
+            )
+            .values("assigned_to__manager_id")
+            .annotate(total_leads=Count("id"))
+        ):
+            leads_counts_map[row["assigned_to__manager_id"]] = int(row["total_leads"] or 0)
+
+        for row in (
+            Call.objects.filter(
+                started_at__gte=period["start_dt"],
+                started_at__lt=period["end_exclusive_dt"],
+                caller__role=User.Role.EMPLOYEE,
+                caller__is_superuser=False,
+                caller__manager_id__in=manager_ids,
+            )
+            .values("caller__manager_id")
+            .annotate(total_calls=Count("id"))
+        ):
+            calls_counts_map[row["caller__manager_id"]] = int(row["total_calls"] or 0)
+
+    for mgr in page_obj.object_list:
+        total_c, active_c = caller_counts_map.get(mgr.pk, (0, 0))
+        mgr.assigned_callers_count = total_c
+        mgr.active_callers_count = active_c
+        mgr.team_active_leads_count = leads_counts_map.get(mgr.pk, 0)
+        mgr.team_calls_30d_count = calls_counts_map.get(mgr.pk, 0)
+
+    return render(
+        request,
+        "webcrm/managers/list.html",
+        {
+            "active_nav": "managers",
+            "page_obj": page_obj,
+            "period": period,
+            "filters": {
+                "is_active": is_active_raw,
+                "search": search_term,
+            },
+        },
+    )
+
+
+@crm_admin_required
+def manager_create_view(request):
+    """GET/POST /crm/managers/create/ — Create a new MANAGER account and optionally assign callers."""
+    all_callers = list(
+        User.objects.filter(role=User.Role.EMPLOYEE, is_superuser=False)
+        .select_related("manager")
+        .order_by("-is_active", "username", "id")
+    )
+    selected_caller_ids: set[int] = set()
+
+    if request.method == "POST":
+        form = ManagerCreateForm(request.POST)
+        selected_caller_ids = {
+            int(raw_id)
+            for raw_id in request.POST.getlist("caller_ids")
+            if str(raw_id).strip().isdigit()
+        }
+        if form.is_valid():
+            cd = form.cleaned_data
+            with transaction.atomic():
+                manager = User(
+                    username=cd["username"],
+                    email=cd["email"],
+                    first_name=cd["first_name"],
+                    last_name=cd["last_name"],
+                    phone=cd["phone"],
+                    designation=cd["designation"],
+                    role=User.Role.MANAGER,
+                    is_active=True,
+                )
+                manager.set_password(cd["password"])
+                manager.save()
+
+                if selected_caller_ids:
+                    User.objects.filter(
+                        role=User.Role.EMPLOYEE,
+                        is_superuser=False,
+                        pk__in=selected_caller_ids,
+                    ).update(manager=manager, updated_at=timezone.now())
+
+            messages.success(
+                request,
+                f"Manager '{manager.username}' created successfully.",
+            )
+            return redirect("webcrm:manager-detail", pk=manager.pk)
+    else:
+        form = ManagerCreateForm()
+
+    return render(
+        request,
+        "webcrm/managers/create.html",
+        {
+            "active_nav": "managers",
+            "form": form,
+            "all_callers": all_callers,
+            "selected_caller_ids": selected_caller_ids,
+        },
+        status=400 if request.method == "POST" and form.errors else 200,
+    )
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def manager_detail_view(request, pk: int):
+    """GET /crm/managers/<pk>/ — Manager profile, assigned callers, and Admin controls."""
+    manager = _get_non_superuser_manager_or_404(pk)
+    return render(
+        request,
+        "webcrm/managers/detail.html",
+        _build_manager_detail_context(manager),
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def manager_edit_view(request, pk: int):
+    """POST /crm/managers/<pk>/edit/ — Update a manager's profile details."""
+    manager = _get_non_superuser_manager_or_404(pk)
+    form = ManagerUpdateForm(request.POST, instance=manager)
+    if not form.is_valid():
+        err_parts = []
+        for field, errs in form.errors.items():
+            err_parts.append(f"{field}: {' '.join(str(e) for e in errs)}")
+        messages.error(request, " | ".join(err_parts) or "Invalid manager profile data.")
+        return redirect("webcrm:manager-detail", pk=manager.pk)
+
+    cd = form.cleaned_data
+    manager.first_name = cd["first_name"]
+    manager.last_name = cd["last_name"]
+    manager.email = cd["email"]
+    manager.phone = cd["phone"]
+    manager.designation = cd["designation"]
+    manager.save(
+        update_fields=[
+            "first_name",
+            "last_name",
+            "email",
+            "phone",
+            "designation",
+            "updated_at",
+        ]
+    )
+    messages.success(request, f"Profile for manager '{manager.username}' updated.")
+    return redirect("webcrm:manager-detail", pk=manager.pk)
+
+
+@crm_admin_required
+@require_POST_only
+def manager_assign_callers_view(request, pk: int):
+    """POST /crm/managers/<pk>/assign-callers/ — Atomically update the callers assigned to a manager."""
+    submitted_ids = {
+        int(raw_id)
+        for raw_id in request.POST.getlist("caller_ids")
+        if str(raw_id).strip().isdigit()
+    }
+    now = timezone.now()
+    with transaction.atomic():
+        try:
+            manager = User.objects.select_for_update().get(
+                pk=pk,
+                role=User.Role.MANAGER,
+                is_superuser=False,
+            )
+        except User.DoesNotExist:
+            raise Http404("Manager not found.") from None
+
+        valid_caller_ids = set(
+            User.objects.filter(
+                role=User.Role.EMPLOYEE,
+                is_superuser=False,
+                pk__in=submitted_ids,
+            ).values_list("id", flat=True)
+        )
+        User.objects.filter(
+            role=User.Role.EMPLOYEE,
+            is_superuser=False,
+            manager=manager,
+        ).exclude(pk__in=valid_caller_ids).update(manager=None, updated_at=now)
+
+        if valid_caller_ids:
+            User.objects.filter(
+                role=User.Role.EMPLOYEE,
+                is_superuser=False,
+                pk__in=valid_caller_ids,
+            ).exclude(manager=manager).update(manager=manager, updated_at=now)
+
+    messages.success(
+        request,
+        f"Updated assigned callers for manager '{manager.username}' ({len(valid_caller_ids)} assigned).",
+    )
+    return redirect("webcrm:manager-detail", pk=manager.pk)
+
+
+@crm_admin_required
+@require_POST_only
+def manager_toggle_active_view(request, pk: int):
+    """POST /crm/managers/<pk>/toggle-active/ — Activate or deactivate a manager account."""
+    manager = _get_non_superuser_manager_or_404(pk)
+    action = (request.POST.get("action") or "").strip().lower()
+    if action == "deactivate":
+        target_active = False
+    elif action == "activate":
+        target_active = True
+    else:
+        target_active = not manager.is_active
+
+    manager.is_active = target_active
+    manager.save(update_fields=["is_active", "updated_at"])
+    if not manager.is_active:
+        revoke_user_refresh_tokens(manager)
+        messages.warning(
+            request,
+            f"Manager '{manager.username}' has been deactivated and sessions revoked.",
+        )
+    else:
+        messages.success(
+            request,
+            f"Manager '{manager.username}' has been reactivated.",
+        )
+    return redirect("webcrm:manager-detail", pk=manager.pk)
+
+
+@crm_admin_required
+@require_POST_only
+def manager_reset_password_view(request, pk: int):
+    """POST /crm/managers/<pk>/reset-password/ — Reset a manager's password and invalidate sessions."""
+    with transaction.atomic():
+        try:
+            manager = User.objects.select_for_update().get(
+                pk=pk,
+                role=User.Role.MANAGER,
+                is_superuser=False,
+            )
+        except User.DoesNotExist:
+            raise Http404("Manager not found.") from None
+
+        payload = {
+            "new_password": request.POST.get("new_password", ""),
+            "confirm_password": request.POST.get("confirm_password", ""),
+        }
+        serializer = AdminEmployeePasswordResetSerializer(
+            data=payload,
+            context={"employee": manager},
+        )
+        if not serializer.is_valid():
+            err_text = _format_drf_error(DRFValidationError(serializer.errors))
+            messages.error(request, err_text)
+            return HttpResponse(
+                render(
+                    request,
+                    "webcrm/managers/detail.html",
+                    _build_manager_detail_context(
+                        manager,
+                        password_error=err_text,
+                    ),
+                ).content,
+                status=400,
+            )
+
+        manager.set_password(serializer.validated_data["resolved_password"])
+        manager.save(update_fields=["password", "updated_at"])
+        revoke_user_refresh_tokens(manager)
+
+    messages.success(
+        request,
+        f"Password for manager '{manager.username}' has been reset.",
+    )
+    return redirect("webcrm:manager-detail", pk=pk)

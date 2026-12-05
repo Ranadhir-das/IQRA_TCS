@@ -16,10 +16,12 @@
       {% include "webcrm/partials/icon.html" with name="headphones" size="16" %}
       <span>Call recordings</span>
     </a>
-    <a href="{% url 'webcrm:call-outcome-list' %}" class="btn btn-outline-secondary">
-      {% include "webcrm/partials/icon.html" with name="sliders" size="16" %}
-      <span>Configure call outcomes</span>
-    </a>
+    {% if request.user.is_admin %}
+      <a href="{% url 'webcrm:call-outcome-list' %}" class="btn btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="sliders" size="16" %}
+        <span>Configure call outcomes</span>
+      </a>
+    {% endif %}
   </div>
 </div>
 

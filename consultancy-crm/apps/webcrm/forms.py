@@ -1,6 +1,8 @@
 """Forms for the IQRA TCS Admin Web CRM interface."""
 
 from django import forms
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 from apps.accounts.models import User
 from apps.leads.models import Lead, StagedLeadImport
@@ -54,7 +56,7 @@ class AdminWebLoginForm(forms.Form):
         if not user.check_password(password):
             raise forms.ValidationError(self.GENERIC_AUTH_ERROR)
 
-        if not user.is_active or not user.is_admin:
+        if not user.is_active or not user.can_access_webcrm:
             raise forms.ValidationError(self.GENERIC_AUTH_ERROR)
 
         self.authenticated_user = user
@@ -543,3 +545,99 @@ class EmployeeRewardForm(forms.Form):
                 "Enter at least 1 star or non-zero points to award."
             )
         return cleaned
+
+
+class ManagerCreateForm(forms.Form):
+    """Form for administrators to provision a new non-superuser MANAGER account."""
+
+    username = forms.CharField(
+        max_length=150,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "e.g. manager.arjun"}
+        ),
+    )
+    first_name = forms.CharField(
+        max_length=150,
+        required=False,
+        widget=forms.TextInput(attrs={"class": "form-control"}),
+    )
+    last_name = forms.CharField(
+        max_length=150,
+        required=False,
+        widget=forms.TextInput(attrs={"class": "form-control"}),
+    )
+    email = forms.EmailField(
+        max_length=254,
+        required=False,
+        widget=forms.EmailInput(
+            attrs={"class": "form-control", "placeholder": "name@iqracentral.com"}
+        ),
+    )
+    phone = forms.CharField(
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control font-monospace", "placeholder": "+91..."}
+        ),
+    )
+    designation = forms.CharField(
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "Team Lead / Calling Manager"}
+        ),
+    )
+    password = forms.CharField(
+        min_length=8,
+        strip=False,
+        widget=forms.PasswordInput(
+            attrs={"class": "form-control", "autocomplete": "new-password"}
+        ),
+    )
+
+    def clean_username(self) -> str:
+        username = (self.cleaned_data.get("username") or "").strip()
+        if not username:
+            raise forms.ValidationError("Username is required.")
+        if User.objects.filter(username__iexact=username).exists():
+            raise forms.ValidationError("A user with this username already exists.")
+        return username
+
+    def clean_email(self) -> str:
+        email = (self.cleaned_data.get("email") or "").strip()
+        if email and User.objects.filter(email__iexact=email).exists():
+            raise forms.ValidationError("A user with this email already exists.")
+        return email
+
+    def clean_password(self) -> str:
+        password = self.cleaned_data.get("password") or ""
+        try:
+            validate_password(password)
+        except DjangoValidationError as exc:
+            raise forms.ValidationError(list(exc.messages)) from None
+        return password
+
+
+class ManagerUpdateForm(forms.Form):
+    """Form for administrators to update a MANAGER account's profile fields."""
+
+    first_name = forms.CharField(max_length=150, required=False)
+    last_name = forms.CharField(max_length=150, required=False)
+    email = forms.EmailField(max_length=254, required=False)
+    phone = forms.CharField(max_length=20, required=False)
+    designation = forms.CharField(max_length=100, required=False)
+
+    def __init__(self, *args, instance: User, **kwargs):
+        self.instance = instance
+        super().__init__(*args, **kwargs)
+
+    def clean_email(self) -> str:
+        email = (self.cleaned_data.get("email") or "").strip()
+        if (
+            email
+            and User.objects.filter(email__iexact=email)
+            .exclude(pk=self.instance.pk)
+            .exists()
+        ):
+            raise forms.ValidationError("A user with this email already exists.")
+        return email

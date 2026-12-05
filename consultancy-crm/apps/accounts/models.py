@@ -1,11 +1,11 @@
 """
 IQRA TCS Calling CRM — User Model
 
-Roles: ADMIN and EMPLOYEE only.
-No gamification, points, attendance, location tracking, or multi-tenant logic.
+Roles: ADMIN, MANAGER, and EMPLOYEE.
 """
 
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -13,9 +13,13 @@ class User(AbstractUser):
     """
     Custom User for IQRA TCS Calling CRM.
 
-    Two business roles:
-      - ADMIN:    Organisation-wide access. Manages employees, leads and reports.
-      - EMPLOYEE: Sees only their own assigned leads and calls.
+    Three business roles:
+      - ADMIN:    Organisation-wide access. Manages employees, managers, leads,
+                  admissions, recognition, releases, and reports.
+      - MANAGER:  Limited Web CRM oversight strictly scoped to their assigned
+                  calling employees (cannot reset passwords or grant stars/points).
+      - EMPLOYEE: Calling team member using the mobile app; sees only their own
+                  assigned leads, calls, follow-ups, admissions, and rewards.
 
     Django superuser (is_superuser=True) is treated as ADMIN for all business-logic
     checks but should only be used for emergency access — not day-to-day operations.
@@ -23,6 +27,7 @@ class User(AbstractUser):
 
     class Role(models.TextChoices):
         ADMIN = "ADMIN", "Admin"
+        MANAGER = "MANAGER", "Manager"
         EMPLOYEE = "EMPLOYEE", "Employee"
 
     role = models.CharField(
@@ -30,6 +35,16 @@ class User(AbstractUser):
         choices=Role.choices,
         default=Role.EMPLOYEE,
         db_index=True,
+    )
+
+    manager = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="managed_callers",
+        limit_choices_to={"role": Role.MANAGER, "is_superuser": False},
+        help_text="Optional manager supervising this calling employee.",
     )
 
     phone = models.CharField(
@@ -47,6 +62,34 @@ class User(AbstractUser):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # ── Validation ──────────────────────────────────────────────────────────
+
+    def clean(self):
+        super().clean()
+        if self.manager_id is not None:
+            if self.role != self.Role.EMPLOYEE or self.is_superuser:
+                raise ValidationError(
+                    {
+                        "manager": (
+                            "Only calling employees (EMPLOYEE role) can be "
+                            "assigned to a manager."
+                        )
+                    }
+                )
+            if self.pk is not None and self.manager_id == self.pk:
+                raise ValidationError(
+                    {"manager": "A user cannot be their own manager."}
+                )
+            if self.manager is not None and not self.manager.is_manager:
+                raise ValidationError(
+                    {
+                        "manager": (
+                            "Selected manager must be a non-superuser account "
+                            "with the MANAGER role."
+                        )
+                    }
+                )
+
     # ── Convenience properties ──────────────────────────────────────────────
 
     @property
@@ -55,9 +98,19 @@ class User(AbstractUser):
         return self.role == self.Role.ADMIN or self.is_superuser
 
     @property
+    def is_manager(self) -> bool:
+        """True only for non-superuser MANAGER role users."""
+        return self.role == self.Role.MANAGER and not self.is_superuser
+
+    @property
     def is_employee(self) -> bool:
         """True only for non-superuser EMPLOYEE role users."""
         return self.role == self.Role.EMPLOYEE and not self.is_superuser
+
+    @property
+    def can_access_webcrm(self) -> bool:
+        """True for ADMIN, superuser, and MANAGER accounts."""
+        return self.is_admin or self.is_manager
 
     def __str__(self) -> str:
         name = self.get_full_name()

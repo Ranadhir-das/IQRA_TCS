@@ -76,7 +76,15 @@
   <div class="col-md-3">
     <div class="card metric-card">
       <div>
-        <div class="metric-label">{% if summary.workload.filtered_employee_workload %}Calling team (org-wide){% else %}Calling team{% endif %}</div>
+        <div class="metric-label">
+          {% if request.user.is_manager %}
+            My assigned callers
+          {% elif summary.workload.filtered_employee_workload %}
+            Calling team (org-wide)
+          {% else %}
+            Calling team
+          {% endif %}
+        </div>
         <div class="metric-value">{{ summary.workload.active_employees }} <span class="small text-muted">/ {{ summary.workload.total_employees }}</span></div>
       </div>
       <div class="metric-sub">
@@ -746,7 +754,7 @@
       <div class="card-header-title">Employee workload &amp; performance</div>
       <div class="card-header-sub">Active queue assignment and period call output per caller</div>
     </div>
-    <a href="{% url 'webcrm:employee-list' %}" class="btn btn-sm btn-outline-secondary">Manage team</a>
+    <a href="{% url 'webcrm:employee-list' %}" class="btn btn-sm btn-outline-secondary">{% if request.user.is_manager %}My callers{% else %}Manage team{% endif %}</a>
   </div>
   <div class="card-body-flush">
     <div class="table-responsive">

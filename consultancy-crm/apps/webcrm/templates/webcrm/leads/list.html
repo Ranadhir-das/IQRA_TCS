@@ -11,16 +11,18 @@
       Search, filter, assign calling queues, or import student enquiry records
     </div>
   </div>
-  <div class="crm-page-actions">
-    <a href="{% url 'webcrm:lead-import' %}" class="btn btn-outline-secondary">
-      {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
-      <span>Import CSV / XLSX</span>
-    </a>
-    <a href="{% url 'webcrm:lead-create' %}" class="btn btn-primary">
-      {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
-      <span>Add lead</span>
-    </a>
-  </div>
+  {% if request.user.is_admin %}
+    <div class="crm-page-actions">
+      <a href="{% url 'webcrm:lead-import' %}" class="btn btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
+        <span>Import CSV / XLSX</span>
+      </a>
+      <a href="{% url 'webcrm:lead-create' %}" class="btn btn-primary">
+        {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
+        <span>Add lead</span>
+      </a>
+    </div>
+  {% endif %}
 </div>
 
 <!-- Search & Filter Bar -->
@@ -56,14 +58,16 @@
           {% endfor %}
         </select>
       </div>
-      <div class="col-md-2">
-        <label for="lead-unassigned" class="form-label">Assignment</label>
-        <select id="lead-unassigned" name="unassigned" class="form-select">
-          <option value="" {% if not filters.unassigned %}selected{% endif %}>All leads</option>
-          <option value="true" {% if filters.unassigned == 'true' %}selected{% endif %}>Unassigned only</option>
-          <option value="false" {% if filters.unassigned == 'false' %}selected{% endif %}>Assigned only</option>
-        </select>
-      </div>
+      {% if request.user.is_admin %}
+        <div class="col-md-2">
+          <label for="lead-unassigned" class="form-label">Assignment</label>
+          <select id="lead-unassigned" name="unassigned" class="form-select">
+            <option value="" {% if not filters.unassigned %}selected{% endif %}>All leads</option>
+            <option value="true" {% if filters.unassigned == 'true' %}selected{% endif %}>Unassigned only</option>
+            <option value="false" {% if filters.unassigned == 'false' %}selected{% endif %}>Assigned only</option>
+          </select>
+        </div>
+      {% endif %}
       <div class="col-md-2">
         <label for="lead-archived" class="form-label">Visibility</label>
         <select id="lead-archived" name="archived" class="form-select">

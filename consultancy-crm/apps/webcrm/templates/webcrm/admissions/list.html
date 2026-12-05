@@ -11,22 +11,24 @@
       Record verified student admissions, assign credited callers, and track incentive payout settlements (INR &middot; IST).
     </div>
   </div>
-  <div class="crm-page-actions">
-    <a href="{% url 'webcrm:admission-export' %}?{% if filters.caller_id %}caller_id={{ filters.caller_id }}&{% endif %}{% if filters.status %}status={{ filters.status }}&{% endif %}{% if filters.payout_status %}payout_status={{ filters.payout_status }}&{% endif %}{% if filters.source_type %}source_type={{ filters.source_type }}&{% endif %}{% if filters.date_from %}date_from={{ filters.date_from }}&{% endif %}{% if filters.date_to %}date_to={{ filters.date_to }}&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=csv"
-       class="btn btn-outline-secondary">
-      {% include "webcrm/partials/icon.html" with name="download" size="16" %}
-      <span>Export CSV</span>
-    </a>
-    <a href="{% url 'webcrm:admission-export' %}?{% if filters.caller_id %}caller_id={{ filters.caller_id }}&{% endif %}{% if filters.status %}status={{ filters.status }}&{% endif %}{% if filters.payout_status %}payout_status={{ filters.payout_status }}&{% endif %}{% if filters.source_type %}source_type={{ filters.source_type }}&{% endif %}{% if filters.date_from %}date_from={{ filters.date_from }}&{% endif %}{% if filters.date_to %}date_to={{ filters.date_to }}&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=xlsx"
-       class="btn btn-outline-secondary">
-      {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="16" %}
-      <span>Export XLSX</span>
-    </a>
-    <a href="{% url 'webcrm:admission-create' %}" class="btn btn-primary">
-      {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
-      <span>Record admission</span>
-    </a>
-  </div>
+  {% if request.user.is_admin %}
+    <div class="crm-page-actions">
+      <a href="{% url 'webcrm:admission-export' %}?{% if filters.caller_id %}caller_id={{ filters.caller_id }}&{% endif %}{% if filters.status %}status={{ filters.status }}&{% endif %}{% if filters.payout_status %}payout_status={{ filters.payout_status }}&{% endif %}{% if filters.source_type %}source_type={{ filters.source_type }}&{% endif %}{% if filters.date_from %}date_from={{ filters.date_from }}&{% endif %}{% if filters.date_to %}date_to={{ filters.date_to }}&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=csv"
+         class="btn btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="download" size="16" %}
+        <span>Export CSV</span>
+      </a>
+      <a href="{% url 'webcrm:admission-export' %}?{% if filters.caller_id %}caller_id={{ filters.caller_id }}&{% endif %}{% if filters.status %}status={{ filters.status }}&{% endif %}{% if filters.payout_status %}payout_status={{ filters.payout_status }}&{% endif %}{% if filters.source_type %}source_type={{ filters.source_type }}&{% endif %}{% if filters.date_from %}date_from={{ filters.date_from }}&{% endif %}{% if filters.date_to %}date_to={{ filters.date_to }}&{% endif %}{% if filters.search %}search={{ filters.search|urlencode }}&{% endif %}export_format=xlsx"
+         class="btn btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="16" %}
+        <span>Export XLSX</span>
+      </a>
+      <a href="{% url 'webcrm:admission-create' %}" class="btn btn-primary">
+        {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
+        <span>Record admission</span>
+      </a>
+    </div>
+  {% endif %}
 </div>
 
 {% if filter_error %}
@@ -280,7 +282,7 @@
               </td>
               <td class="text-end">
                 <div class="d-inline-flex gap-2 align-items-center">
-                  {% if adm.status == 'CONFIRMED' and adm.payout_status == 'PENDING' %}
+                  {% if request.user.is_admin and adm.status == 'CONFIRMED' and adm.payout_status == 'PENDING' %}
                     <form method="post" action="{% url 'webcrm:admission-mark-paid' adm.id %}" class="d-inline">
                       {% csrf_token %}
                       <input type="hidden" name="next" value="{{ request.get_full_path }}">

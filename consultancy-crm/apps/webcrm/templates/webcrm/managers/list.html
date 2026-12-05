@@ -1,0 +1,159 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Managers — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Managers{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <h1 class="crm-page-title">Calling managers</h1>
+    <div class="crm-page-subtitle">
+      Provision limited-permission CRM managers and assign calling employees to each manager's team ({{ period.date_from }} to {{ period.date_to }} IST)
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:manager-create' %}" class="btn btn-primary">
+      {% include "webcrm/partials/icon.html" with name="user-plus" size="16" %}
+      <span>Add manager</span>
+    </a>
+  </div>
+</div>
+
+<!-- Role Boundary Summary Banner -->
+<div class="alert alert-info mb-4">
+  {% include "webcrm/partials/icon.html" with name="shield-check" %}
+  <div>
+    <strong>Manager access policy:</strong>
+    Managers can sign into the Web CRM with read-only team oversight strictly scoped to their assigned callers (leads, calls, recordings, follow-ups, admissions summary, and reports).
+    Managers <strong>cannot</strong> view unassigned or other teams' callers, <strong>cannot</strong> reset caller passwords, and <strong>cannot</strong> give or revoke stars/points.
+  </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="{% url 'webcrm:manager-list' %}" class="row align-items-end">
+      <div class="col-md-5">
+        <label for="mgr-search" class="form-label">Search managers</label>
+        <input type="text" id="mgr-search" name="search" class="form-control"
+               placeholder="Username, name, email, phone, designation" value="{{ filters.search }}">
+      </div>
+      <div class="col-md-4">
+        <label for="mgr-active" class="form-label">Account status</label>
+        <select id="mgr-active" name="is_active" class="form-select">
+          <option value="" {% if not filters.is_active %}selected{% endif %}>All managers</option>
+          <option value="true" {% if filters.is_active == 'true' %}selected{% endif %}>Active only</option>
+          <option value="false" {% if filters.is_active == 'false' %}selected{% endif %}>Inactive only</option>
+        </select>
+      </div>
+      <div class="col-md-3">
+        <div class="d-flex gap-2">
+          <button type="submit" class="btn btn-primary">
+            {% include "webcrm/partials/icon.html" with name="filter" size="14" %}
+            <span>Apply</span>
+          </button>
+          <a href="{% url 'webcrm:manager-list' %}" class="btn btn-outline-secondary">Reset</a>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Manager Directory Table -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">
+      <span>Manager directory</span>
+      <span class="crm-mono-tag">{{ page_obj.paginator.count }} total</span>
+    </div>
+    <span class="card-header-sub">Scoped team supervisors (MANAGER role)</span>
+  </div>
+  <div class="card-body-flush">
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Manager</th>
+            <th>Phone &amp; designation</th>
+            <th>Status</th>
+            <th class="text-end">Assigned callers</th>
+            <th class="text-end">Team active leads</th>
+            <th class="text-end">Team calls (30d)</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for mgr in page_obj.object_list %}
+            <tr>
+              <td>
+                <a href="{% url 'webcrm:manager-detail' mgr.id %}" class="fw-medium">{{ mgr.username }}</a>
+                <div class="small text-secondary">{{ mgr.get_full_name|default:mgr.username }}</div>
+                {% if mgr.email %}
+                  <div class="small text-muted">{{ mgr.email }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <div class="font-monospace">{{ mgr.phone|default:"—" }}</div>
+                <div class="small text-muted">{{ mgr.designation|default:"—" }}</div>
+              </td>
+              <td>
+                {% if mgr.is_active %}
+                  <span class="badge bg-success"><span class="badge-dot"></span>Active</span>
+                {% else %}
+                  <span class="badge bg-secondary"><span class="badge-dot"></span>Inactive</span>
+                {% endif %}
+              </td>
+              <td class="text-end">
+                <span class="fw-medium">{{ mgr.assigned_callers_count }}</span>
+                {% if mgr.assigned_callers_count > 0 %}
+                  <div class="small text-muted">{{ mgr.active_callers_count }} active</div>
+                {% endif %}
+              </td>
+              <td class="text-end fw-medium">{{ mgr.team_active_leads_count }}</td>
+              <td class="text-end fw-medium">{{ mgr.team_calls_30d_count }}</td>
+              <td class="text-end">
+                <a href="{% url 'webcrm:manager-detail' mgr.id %}" class="btn btn-sm btn-outline-primary">Manage team</a>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="7">
+                {% include "webcrm/partials/empty_state.html" with icon="shield-check" title="No managers created yet" description="Create a manager account and assign calling employees to give limited team-scoped CRM access." %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_obj.paginator.num_pages > 1 %}
+    <div class="crm-pagination-bar">
+      <span class="small text-muted tabular-nums">
+        Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} managers
+      </span>
+      <ul class="pagination">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;is_active={{ filters.is_active|urlencode }}">
+              {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
+              <span>Previous</span>
+            </a>
+          </li>
+        {% endif %}
+        <li class="page-item active">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;is_active={{ filters.is_active|urlencode }}">
+              <span>Next</span>
+              {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
+            </a>
+          </li>
+        {% endif %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

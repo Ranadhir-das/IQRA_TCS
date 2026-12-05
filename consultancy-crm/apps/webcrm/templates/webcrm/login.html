@@ -60,7 +60,7 @@
         </div>
 
         <div class="crm-login-aside-footer">
-          <div class="crm-login-aside-note">Authorized administrators only</div>
+          <div class="crm-login-aside-note">Authorized administrators &amp; managers only</div>
           <a href="{% url 'public-app-download' %}" class="crm-login-app-link">
             {% include "webcrm/partials/icon.html" with name="smartphone" size="15" %}
             <span>Calling team? Download the Android app</span>
@@ -71,8 +71,8 @@
       <!-- Right Sign-In Form Panel -->
       <section class="crm-login-card">
         <div class="crm-login-card-header">
-          <h1 class="crm-login-heading">Administrator sign in</h1>
-          <p class="crm-login-subheading">Enter your credentials to access the CRM workspace</p>
+          <h1 class="crm-login-heading">CRM sign in</h1>
+          <p class="crm-login-subheading">Enter your admin or manager credentials to access the CRM workspace</p>
         </div>
 
         {% if messages %}

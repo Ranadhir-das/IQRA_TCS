@@ -20,28 +20,30 @@
     </div>
     <h1 class="crm-page-title mt-2">{{ employee.get_full_name|default:employee.username }}</h1>
     <div class="crm-page-subtitle">
-      {{ employee.designation|default:"Calling Employee" }}{% if employee.phone %} &middot; <span class="font-monospace">{{ employee.phone }}</span>{% endif %}{% if employee.email %} &middot; {{ employee.email }}{% endif %}
+      {{ employee.designation|default:"Calling Employee" }}{% if employee.phone %} &middot; <span class="font-monospace">{{ employee.phone }}</span>{% endif %}{% if employee.email %} &middot; {{ employee.email }}{% endif %}{% if employee.manager %} &middot; Manager: <strong>@{{ employee.manager.username }}</strong>{% endif %}
     </div>
   </div>
 
-  <div class="crm-page-actions">
-    <form method="post" action="{% url 'webcrm:employee-toggle-active' employee.id %}" class="d-inline">
-      {% csrf_token %}
-      {% if employee.is_active %}
-        <input type="hidden" name="action" value="deactivate">
-        <button type="submit" class="btn btn-outline-danger"
-                data-confirm="Deactivate employee '{{ employee.username }}' and revoke active caller app sessions?">
-          <span>Deactivate employee</span>
-        </button>
-      {% else %}
-        <input type="hidden" name="action" value="activate">
-        <button type="submit" class="btn btn-success"
-                data-confirm="Reactivate employee '{{ employee.username }}'?">
-          <span>Activate employee</span>
-        </button>
-      {% endif %}
-    </form>
-  </div>
+  {% if request.user.is_admin %}
+    <div class="crm-page-actions">
+      <form method="post" action="{% url 'webcrm:employee-toggle-active' employee.id %}" class="d-inline">
+        {% csrf_token %}
+        {% if employee.is_active %}
+          <input type="hidden" name="action" value="deactivate">
+          <button type="submit" class="btn btn-outline-danger"
+                  data-confirm="Deactivate employee '{{ employee.username }}' and revoke active caller app sessions?">
+            <span>Deactivate employee</span>
+          </button>
+        {% else %}
+          <input type="hidden" name="action" value="activate">
+          <button type="submit" class="btn btn-success"
+                  data-confirm="Reactivate employee '{{ employee.username }}'?">
+            <span>Activate employee</span>
+          </button>
+        {% endif %}
+      </form>
+    </div>
+  {% endif %}
 </div>
 
 <!-- Workload & Period Performance Metrics -->
@@ -103,9 +105,13 @@
         <span class="badge bg-primary">{{ recognition_summary.total_points }} pts</span>
         <span class="crm-mono-tag">{{ recognition_summary.badge_tier }}</span>
       </div>
-      <a href="{% url 'webcrm:recognition-list' %}?employee_id={{ employee.id }}" class="btn btn-sm btn-outline-primary">
-        Full recognition ledger
-      </a>
+      {% if request.user.is_admin %}
+        <a href="{% url 'webcrm:recognition-list' %}?employee_id={{ employee.id }}" class="btn btn-sm btn-outline-primary">
+          Full recognition ledger
+        </a>
+      {% else %}
+        <span class="badge bg-secondary">Read-only</span>
+      {% endif %}
     </div>
     <div class="card-body">
       <div class="row mb-4">
@@ -127,47 +133,49 @@
         </div>
       </div>
 
-      {% if employee.is_active %}
-        <div class="p-3 mb-4" style="background: var(--crm-surface-subtle); border: 1px solid var(--crm-border); border-radius: var(--radius-sm);">
-          <div class="fw-semibold small mb-2">Give stars or points to {{ employee.get_full_name|default:employee.username }}</div>
-          <form method="post" action="{% url 'webcrm:recognition-award' %}" class="row align-items-end">
-            {% csrf_token %}
-            <input type="hidden" name="employee" value="{{ employee.id }}">
-            <input type="hidden" name="next" value="{% url 'webcrm:employee-detail' employee.id %}">
-            <div class="col-md-2 mb-2">
-              <label for="emp-award-stars" class="form-label">Stars (&#9733;)</label>
-              <input id="emp-award-stars" type="number" name="stars" value="0" min="-100" max="100" step="1" class="form-control">
-            </div>
-            <div class="col-md-2 mb-2">
-              <label for="emp-award-points" class="form-label">Points</label>
-              <input id="emp-award-points" type="number" name="points" value="0" min="-100000" max="100000" step="1" class="form-control">
-            </div>
-            <div class="col-md-3 mb-2">
-              <label for="emp-award-cat" class="form-label">Category</label>
-              <select id="emp-award-cat" name="category" class="form-select">
-                {% for val, label in reward_categories %}
-                  <option value="{{ val }}">{{ label }}</option>
-                {% endfor %}
-              </select>
-            </div>
-            <div class="col-md-5 mb-2">
-              <label for="emp-award-title" class="form-label">Badge title (optional)</label>
-              <input id="emp-award-title" type="text" name="title" maxlength="120" class="form-control" placeholder="e.g. Star Performer of the Week">
-            </div>
-            <div class="col-md-9 mb-2">
-              <label for="emp-award-reason" class="form-label">Appreciation note (shown on employee profile)</label>
-              <input id="emp-award-reason" type="text" name="reason" maxlength="2000" class="form-control" placeholder="e.g. Outstanding calling discipline and conversion support!">
-            </div>
-            <div class="col-md-3 mb-2">
-              <button type="submit" class="btn btn-primary w-100">
-                {% include "webcrm/partials/icon.html" with name="star" size="14" %}
-                <span>Give stars / points</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      {% else %}
-        <div class="small text-muted mb-3">Activate this employee account to grant new stars or points.</div>
+      {% if request.user.is_admin %}
+        {% if employee.is_active %}
+          <div class="p-3 mb-4" style="background: var(--crm-surface-subtle); border: 1px solid var(--crm-border); border-radius: var(--radius-sm);">
+            <div class="fw-semibold small mb-2">Give stars or points to {{ employee.get_full_name|default:employee.username }}</div>
+            <form method="post" action="{% url 'webcrm:recognition-award' %}" class="row align-items-end">
+              {% csrf_token %}
+              <input type="hidden" name="employee" value="{{ employee.id }}">
+              <input type="hidden" name="next" value="{% url 'webcrm:employee-detail' employee.id %}">
+              <div class="col-md-2 mb-2">
+                <label for="emp-award-stars" class="form-label">Stars (&#9733;)</label>
+                <input id="emp-award-stars" type="number" name="stars" value="0" min="-100" max="100" step="1" class="form-control">
+              </div>
+              <div class="col-md-2 mb-2">
+                <label for="emp-award-points" class="form-label">Points</label>
+                <input id="emp-award-points" type="number" name="points" value="0" min="-100000" max="100000" step="1" class="form-control">
+              </div>
+              <div class="col-md-3 mb-2">
+                <label for="emp-award-cat" class="form-label">Category</label>
+                <select id="emp-award-cat" name="category" class="form-select">
+                  {% for val, label in reward_categories %}
+                    <option value="{{ val }}">{{ label }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-md-5 mb-2">
+                <label for="emp-award-title" class="form-label">Badge title (optional)</label>
+                <input id="emp-award-title" type="text" name="title" maxlength="120" class="form-control" placeholder="e.g. Star Performer of the Week">
+              </div>
+              <div class="col-md-9 mb-2">
+                <label for="emp-award-reason" class="form-label">Appreciation note (shown on employee profile)</label>
+                <input id="emp-award-reason" type="text" name="reason" maxlength="2000" class="form-control" placeholder="e.g. Outstanding calling discipline and conversion support!">
+              </div>
+              <div class="col-md-3 mb-2">
+                <button type="submit" class="btn btn-primary w-100">
+                  {% include "webcrm/partials/icon.html" with name="star" size="14" %}
+                  <span>Give stars / points</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        {% else %}
+          <div class="small text-muted mb-3">Activate this employee account to grant new stars or points.</div>
+        {% endif %}
       {% endif %}
 
       {% if recent_rewards %}
@@ -179,7 +187,9 @@
                 <th>Reward</th>
                 <th>Category &amp; Message</th>
                 <th>Awarded By</th>
-                <th class="text-end">Action</th>
+                {% if request.user.is_admin %}
+                  <th class="text-end">Action</th>
+                {% endif %}
               </tr>
             </thead>
             <tbody>
@@ -204,20 +214,22 @@
                     {% endif %}
                   </td>
                   <td class="small font-monospace text-muted">@{{ rw.awarded_by_username_snapshot }}</td>
-                  <td class="text-end">
-                    {% if not rw.is_revoked %}
-                      <form method="post" action="{% url 'webcrm:recognition-revoke' rw.id %}" class="d-inline">
-                        {% csrf_token %}
-                        <input type="hidden" name="next" value="{% url 'webcrm:employee-detail' employee.id %}">
-                        <button type="submit" class="btn btn-sm btn-outline-danger"
-                                data-confirm="Revoke this recognition entry (#{{ rw.id }}) from {{ employee.username }}?">
-                          Revoke
-                        </button>
-                      </form>
-                    {% else %}
-                      <span class="small text-muted">Revoked</span>
-                    {% endif %}
-                  </td>
+                  {% if request.user.is_admin %}
+                    <td class="text-end">
+                      {% if not rw.is_revoked %}
+                        <form method="post" action="{% url 'webcrm:recognition-revoke' rw.id %}" class="d-inline">
+                          {% csrf_token %}
+                          <input type="hidden" name="next" value="{% url 'webcrm:employee-detail' employee.id %}">
+                          <button type="submit" class="btn btn-sm btn-outline-danger"
+                                  data-confirm="Revoke this recognition entry (#{{ rw.id }}) from {{ employee.username }}?">
+                            Revoke
+                          </button>
+                        </form>
+                      {% else %}
+                        <span class="small text-muted">Revoked</span>
+                      {% endif %}
+                    </td>
+                  {% endif %}
                 </tr>
               {% endfor %}
             </tbody>
@@ -237,7 +249,7 @@
         <span class="crm-mono-tag">{{ admission_summary.total_admissions }} confirmed</span>
       </div>
       <div class="d-flex gap-2">
-        {% if employee.is_active %}
+        {% if request.user.is_admin and employee.is_active %}
           <a href="{% url 'webcrm:admission-create' %}?caller_id={{ employee.id }}" class="btn btn-sm btn-success">
             Record admission
           </a>
@@ -278,9 +290,11 @@
         <span>Monthly Peer Appreciation (Collaboration &amp; Support)</span>
         <span class="crm-mono-tag">Cycle: {{ peer_appreciation.month }}</span>
       </div>
-      <a href="{% url 'webcrm:peer-appreciation-list' %}?employee_id={{ employee.id }}" class="btn btn-sm btn-outline-primary">
-        Inspect peer ratings
-      </a>
+      {% if request.user.is_admin %}
+        <a href="{% url 'webcrm:peer-appreciation-list' %}?employee_id={{ employee.id }}" class="btn btn-sm btn-outline-primary">
+          Inspect peer ratings
+        </a>
+      {% endif %}
     </div>
     <div class="card-body">
       <div class="row">
@@ -311,6 +325,7 @@
   </div>
 {% endif %}
 
+{% if request.user.is_admin %}
 <div class="row mb-4">
   <!-- Edit Employee Profile -->
   <div class="col-lg-7">
@@ -351,10 +366,21 @@
               <input type="text" id="id_phone" name="phone" class="form-control font-monospace"
                      value="{{ employee.phone }}">
             </div>
-            <div class="col-md-12 mb-3">
+            <div class="col-md-6 mb-3">
               <label for="id_designation" class="form-label">Designation</label>
               <input type="text" id="id_designation" name="designation" class="form-control"
                      value="{{ employee.designation }}">
+            </div>
+            <div class="col-md-6 mb-3">
+              <label for="id_manager_id" class="form-label">Assigned manager</label>
+              <select id="id_manager_id" name="manager_id" class="form-select">
+                <option value="">— No manager assigned —</option>
+                {% for mgr in managers %}
+                  <option value="{{ mgr.id }}" {% if employee.manager_id == mgr.id %}selected{% endif %}>
+                    {{ mgr.get_full_name|default:mgr.username }} (@{{ mgr.username }}){% if not mgr.is_active %} [Inactive]{% endif %}
+                  </option>
+                {% endfor %}
+              </select>
             </div>
           </div>
           <button type="submit" class="btn btn-primary btn-sm">Save profile changes</button>
@@ -412,6 +438,42 @@
     </div>
   </div>
 </div>
+{% else %}
+<div class="card mb-4">
+  <div class="card-header">
+    <div class="card-header-title">Caller profile</div>
+    <span class="badge bg-secondary">Read-only</span>
+  </div>
+  <div class="card-body">
+    <div class="crm-dossier-grid">
+      <div class="crm-dossier-item">
+        <span class="crm-dossier-label">Username</span>
+        <span class="crm-dossier-value font-monospace">@{{ employee.username }}</span>
+      </div>
+      <div class="crm-dossier-item">
+        <span class="crm-dossier-label">Account role</span>
+        <span class="crm-dossier-value font-monospace">{{ employee.role }}</span>
+      </div>
+      <div class="crm-dossier-item">
+        <span class="crm-dossier-label">Full name</span>
+        <span class="crm-dossier-value">{{ employee.get_full_name|default:"—" }}</span>
+      </div>
+      <div class="crm-dossier-item">
+        <span class="crm-dossier-label">Designation</span>
+        <span class="crm-dossier-value">{{ employee.designation|default:"—" }}</span>
+      </div>
+      <div class="crm-dossier-item">
+        <span class="crm-dossier-label">Phone number</span>
+        <span class="crm-dossier-value font-monospace">{{ employee.phone|default:"—" }}</span>
+      </div>
+      <div class="crm-dossier-item">
+        <span class="crm-dossier-label">Email address</span>
+        <span class="crm-dossier-value">{{ employee.email|default:"—" }}</span>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 <!-- Assigned Leads, Recent Calls & Pending Follow-ups -->
 <div class="row">

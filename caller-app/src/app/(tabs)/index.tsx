@@ -24,8 +24,8 @@ import {
   fetchMyAdmissionsSummary,
   formatInrAmount,
 } from '../../services/admissions.ts';
-import { formatRoleDisplay } from '../../services/auth.ts';
 import { openNativeDialer } from '../../services/dialer.ts';
+import { getLastLeadMutationAt } from '../../services/leads.ts';
 import {
   fetchMyRecognitionSummary,
   formatPointsCount,
@@ -36,6 +36,7 @@ import type {
   EmployeeLead,
   EmployeeRecognitionSummary,
 } from '../../types/index.ts';
+import { getDesignationBadgeTheme } from '../../utils/designation.ts';
 import { formatRelativeTime, getInitials } from '../../utils/format.ts';
 import { useResponsiveLayout } from '../../utils/responsive.ts';
 
@@ -94,8 +95,10 @@ export default function EmployeeHomeScreen() {
 
   const loadDashboard = useCallback(async (isPullRefresh = false) => {
     const now = Date.now();
+    const hasFreshLeadMutation = getLastLeadMutationAt() > lastLoadedAtRef.current;
     if (
       !isPullRefresh &&
+      !hasFreshLeadMutation &&
       lastLoadedAtRef.current > 0 &&
       now - lastLoadedAtRef.current < 15_000
     ) {
@@ -197,8 +200,13 @@ export default function EmployeeHomeScreen() {
     }
   };
 
-  const displayName = user?.full_name?.trim() || user?.username || 'Employee';
+  const displayName = user?.full_name?.trim() || user?.username || 'Caller';
   const initials = getInitials(user?.full_name, user?.username);
+  const designationBadge = getDesignationBadgeTheme(
+    user?.designation,
+    user?.username,
+    mode
+  );
 
   const hasActiveOrPausedSession =
     Boolean(dialerSession) &&
@@ -332,16 +340,31 @@ export default function EmployeeHomeScreen() {
                   {displayName}
                 </Text>
                 <View style={styles.roleSubRow}>
-                  <View style={styles.roleBadge}>
-                    <Text style={styles.roleBadgeText} numberOfLines={1}>
-                      {formatRoleDisplay(user?.role)}
+                  <View
+                    style={[
+                      styles.designationBadge,
+                      {
+                        backgroundColor: designationBadge.bg,
+                        borderColor: designationBadge.border,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.designationDot,
+                        { backgroundColor: designationBadge.dot },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.designationBadgeText,
+                        { color: designationBadge.text },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {designationBadge.label}
                     </Text>
                   </View>
-                  <Text style={styles.employeeSubtext} numberOfLines={1}>
-                    {user?.designation?.trim()
-                      ? user.designation.trim()
-                      : `@${user?.username}`}
-                  </Text>
                 </View>
               </View>
 
@@ -674,12 +697,25 @@ export default function EmployeeHomeScreen() {
           {/* Assigned Leads Summary */}
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Assigned Leads</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push('/(tabs)/leads')}
-            >
-              <Text style={styles.viewAllLink}>Open Queue ›</Text>
-            </Pressable>
+            <View style={styles.sectionHeaderActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add External Lead"
+                onPress={() => router.push('/add-lead')}
+                style={({ pressed }) => [
+                  styles.addLeadInlinePill,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Text style={styles.addLeadInlinePillText}>+ Add Lead</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push('/(tabs)/leads')}
+              >
+                <Text style={styles.viewAllLink}>Open Queue ›</Text>
+              </Pressable>
+            </View>
           </View>
 
           {stats.totalAssigned > 0 ? (
@@ -923,10 +959,17 @@ export default function EmployeeHomeScreen() {
                     </View>
 
                     <View style={styles.leadPreviewFooter}>
-                      <View style={styles.coursePill}>
-                        <Text style={styles.leadPreviewCourse} numberOfLines={1}>
-                          {lead.course_interest || 'General Enquiry'}
-                        </Text>
+                      <View style={styles.leadPreviewPillsRow}>
+                        {lead.is_external ? (
+                          <View style={styles.externalLeadPill}>
+                            <Text style={styles.externalLeadPillText}>External</Text>
+                          </View>
+                        ) : null}
+                        <View style={styles.coursePill}>
+                          <Text style={styles.leadPreviewCourse} numberOfLines={1}>
+                            {lead.course_interest || 'General Enquiry'}
+                          </Text>
+                        </View>
                       </View>
                       <Text style={styles.leadPreviewTime}>
                         {formatRelativeTime(lead.updated_at || lead.created_at)}
@@ -1134,25 +1177,27 @@ const createStyles = (colors: AppColors) =>
       fontWeight: '800',
       color: colors.text,
     },
-    roleBadge: {
-      paddingHorizontal: 8,
-      paddingVertical: 2.5,
+    designationBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 3.5,
       borderRadius: 999,
-      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      maxWidth: '100%',
+    },
+    designationDot: {
+      width: 6.5,
+      height: 6.5,
+      borderRadius: 3.5,
       flexShrink: 0,
     },
-    roleBadgeText: {
-      fontSize: 10.5,
+    designationBadgeText: {
+      fontSize: 11.5,
       fontWeight: '700',
-      color: colors.primary,
       letterSpacing: 0.2,
-    },
-    employeeSubtext: {
-      fontSize: 12.5,
-      color: colors.muted,
-      fontWeight: '500',
       flexShrink: 1,
-      minWidth: 0,
     },
     profileChevron: {
       fontSize: 20,
@@ -1634,12 +1679,49 @@ const createStyles = (colors: AppColors) =>
       marginTop: 10,
       gap: 8,
     },
+    sectionHeaderActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      flexShrink: 0,
+    },
+    addLeadInlinePill: {
+      backgroundColor: colors.successSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 4.5,
+      borderRadius: 999,
+    },
+    addLeadInlinePillText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.success,
+    },
+    leadPreviewPillsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flex: 1,
+      minWidth: 0,
+    },
+    externalLeadPill: {
+      backgroundColor: colors.warningSoft,
+      paddingHorizontal: 8,
+      paddingVertical: 3.5,
+      borderRadius: 7,
+      flexShrink: 0,
+    },
+    externalLeadPillText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.warning,
+    },
     coursePill: {
       backgroundColor: colors.surfaceMuted,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 8,
-      maxWidth: '68%',
+      flexShrink: 1,
+      minWidth: 0,
     },
     leadPreviewCourse: {
       fontSize: 12,

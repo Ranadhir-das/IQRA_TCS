@@ -9,7 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -31,6 +36,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Outgoing-only Android Call Recording Sync & Post-Sync Storage Cleanup module for IQRA TCS.
@@ -51,6 +57,7 @@ class RecordingSyncModule : Module() {
     private const val REQUEST_CODE_BATCH_DELETE_MEDIA = 6103
 
     private const val STAGING_DIR_NAME = "call-recordings"
+    private const val PLAYBACK_CACHE_DIR_NAME = "iqra_ephemeral_playback"
     private const val MIN_AUDIO_BYTES = 12L
     private const val MAX_AUDIO_BYTES = 30L * 1024L * 1024L
     private const val CONNECT_TIMEOUT_MS = 20_000
@@ -93,6 +100,34 @@ class RecordingSyncModule : Module() {
   }
 
   private val ioExecutor = Executors.newSingleThreadExecutor()
+  private val playbackExecutor = Executors.newSingleThreadExecutor()
+
+  private val playbackLock = Any()
+  private val playbackGeneration = AtomicInteger(0)
+  private var mediaPlayer: MediaPlayer? = null
+  private var activePlaybackCallId: Int? = null
+  private var activePlaybackFile: File? = null
+  private var activePlaybackDurationMs: Int = 0
+  private var activePlaybackRate: Float = 1.0f
+  private var activePlaybackDidFinish: Boolean = false
+  private var activePlaybackBuffering: Boolean = false
+  private var audioFocusRequest: AudioFocusRequest? = null
+
+  private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    if (
+      focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+      focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+    ) {
+      synchronized(playbackLock) {
+        try {
+          if (mediaPlayer?.isPlaying == true) {
+            mediaPlayer?.pause()
+          }
+        } catch (_: Throwable) {
+        }
+      }
+    }
+  }
 
   private var pendingFolderPromise: Promise? = null
   private var pendingAudioPromise: Promise? = null
@@ -724,6 +759,324 @@ class RecordingSyncModule : Module() {
     }
   }
 
+  private fun getPlaybackCacheDir(ctx: Context): File {
+    val dir = File(ctx.cacheDir, PLAYBACK_CACHE_DIR_NAME)
+    if (!dir.exists()) {
+      dir.mkdirs()
+    }
+    return dir
+  }
+
+  private fun clearPlaybackCacheFiles(ctx: Context) {
+    try {
+      val dir = File(ctx.cacheDir, PLAYBACK_CACHE_DIR_NAME)
+      if (dir.exists()) {
+        dir.listFiles()?.forEach { file ->
+          try {
+            file.delete()
+          } catch (_: Throwable) {
+          }
+        }
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun inferExtensionFromContentType(contentType: String?): String {
+    val clean = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US) ?: ""
+    return when {
+      clean.contains("mpeg") || clean.contains("mp3") -> ".mp3"
+      clean.contains("wav") -> ".wav"
+      clean.contains("amr-wb") -> ".awb"
+      clean.contains("amr") -> ".amr"
+      clean.contains("3gpp") -> ".3gp"
+      clean.contains("ogg") || clean.contains("opus") -> ".ogg"
+      clean.contains("aac") -> ".aac"
+      clean.contains("webm") -> ".webm"
+      else -> ".m4a"
+    }
+  }
+
+  private fun requestTransientAudioFocus(ctx: Context) {
+    try {
+      val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val attrs = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+          .setAudioAttributes(attrs)
+          .setOnAudioFocusChangeListener(audioFocusChangeListener)
+          .build()
+        audioFocusRequest = req
+        audioManager.requestAudioFocus(req)
+      } else {
+        @Suppress("DEPRECATION")
+        audioManager.requestAudioFocus(
+          audioFocusChangeListener,
+          AudioManager.STREAM_MUSIC,
+          AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        )
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun abandonTransientAudioFocus(ctx: Context) {
+    try {
+      val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        audioFocusRequest = null
+      } else {
+        @Suppress("DEPRECATION")
+        audioManager.abandonAudioFocus(audioFocusChangeListener)
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun buildPlaybackStateMapLocked(): Map<String, Any?> {
+    val player = mediaPlayer
+    val playing = try {
+      player?.isPlaying == true
+    } catch (_: Throwable) {
+      false
+    }
+    val rawPos = try {
+      if (player != null) player.currentPosition.coerceAtLeast(0) else 0
+    } catch (_: Throwable) {
+      0
+    }
+    val duration = try {
+      val d = player?.duration ?: activePlaybackDurationMs
+      if (d > 0) d else activePlaybackDurationMs
+    } catch (_: Throwable) {
+      activePlaybackDurationMs
+    }
+    val pos = if (activePlaybackDidFinish && duration > 0) duration else rawPos.coerceAtMost(
+      if (duration > 0) duration else Int.MAX_VALUE
+    )
+    return mapOf(
+      "active" to (player != null || activePlaybackBuffering),
+      "callId" to activePlaybackCallId,
+      "isPlaying" to playing,
+      "isBuffering" to activePlaybackBuffering,
+      "positionMs" to pos,
+      "durationMs" to duration,
+      "playbackRate" to activePlaybackRate.toDouble(),
+      "didJustFinish" to activePlaybackDidFinish
+    )
+  }
+
+  private fun releasePlayerAndWipeCacheLocked(ctx: Context) {
+    try {
+      mediaPlayer?.let { player ->
+        try {
+          if (player.isPlaying) {
+            player.stop()
+          }
+        } catch (_: Throwable) {
+        }
+        try {
+          player.reset()
+        } catch (_: Throwable) {
+        }
+        try {
+          player.release()
+        } catch (_: Throwable) {
+        }
+      }
+    } finally {
+      mediaPlayer = null
+      activePlaybackCallId = null
+      activePlaybackDurationMs = 0
+      activePlaybackRate = 1.0f
+      activePlaybackDidFinish = false
+      activePlaybackBuffering = false
+      try {
+        activePlaybackFile?.delete()
+      } catch (_: Throwable) {
+      }
+      activePlaybackFile = null
+      abandonTransientAudioFocus(ctx)
+      clearPlaybackCacheFiles(ctx)
+    }
+  }
+
+  private fun startPlaybackInternal(
+    ctx: Context,
+    callId: Int,
+    streamUrl: String,
+    bearerToken: String,
+    generation: Int
+  ): Map<String, Any?> {
+    synchronized(playbackLock) {
+      if (playbackGeneration.get() != generation) {
+        return mapOf("ok" to false, "statusCode" to 0, "cancelled" to true, "error" to "Playback cancelled.")
+      }
+      releasePlayerAndWipeCacheLocked(ctx)
+      activePlaybackCallId = callId
+      activePlaybackBuffering = true
+    }
+
+    var conn: HttpURLConnection? = null
+    var tempFile: File? = null
+    try {
+      val url = URL(streamUrl)
+      conn = (url.openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = CONNECT_TIMEOUT_MS
+        readTimeout = READ_TIMEOUT_MS
+        useCaches = false
+        instanceFollowRedirects = true
+        setRequestProperty("Authorization", "Bearer $bearerToken")
+        setRequestProperty("Accept", "audio/*, */*")
+        setRequestProperty("Cache-Control", "no-store")
+      }
+
+      val statusCode = conn.responseCode
+      if (statusCode != HttpURLConnection.HTTP_OK && statusCode != HttpURLConnection.HTTP_PARTIAL) {
+        val errText = try {
+          conn.errorStream?.bufferedReader()?.use { it.readText() }?.take(300) ?: ""
+        } catch (_: Throwable) {
+          ""
+        }
+        synchronized(playbackLock) {
+          if (playbackGeneration.get() == generation) {
+            releasePlayerAndWipeCacheLocked(ctx)
+          }
+        }
+        return mapOf(
+          "ok" to false,
+          "statusCode" to statusCode,
+          "cancelled" to false,
+          "error" to (errText.ifBlank { "Server returned HTTP $statusCode while loading call recording." })
+        )
+      }
+
+      val ext = inferExtensionFromContentType(conn.contentType)
+      val cacheDir = getPlaybackCacheDir(ctx)
+      val target = File(cacheDir, "stream_${generation}_${callId}$ext")
+      tempFile = target
+
+      var totalBytes = 0L
+      conn.inputStream.use { input ->
+        BufferedOutputStream(FileOutputStream(target)).use { output ->
+          val buffer = ByteArray(16 * 1024)
+          while (true) {
+            if (playbackGeneration.get() != generation) {
+              throw InterruptedException("Playback superseded")
+            }
+            val read = input.read(buffer)
+            if (read <= 0) break
+            totalBytes += read
+            if (totalBytes > MAX_AUDIO_BYTES) {
+              throw IllegalStateException("Call recording exceeds maximum playable size.")
+            }
+            output.write(buffer, 0, read)
+          }
+          output.flush()
+        }
+      }
+
+      if (totalBytes < MIN_AUDIO_BYTES) {
+        throw IllegalStateException("Call recording audio stream was empty.")
+      }
+
+      if (playbackGeneration.get() != generation) {
+        target.delete()
+        return mapOf("ok" to false, "statusCode" to 0, "cancelled" to true, "error" to "Playback cancelled.")
+      }
+
+      val player = MediaPlayer().apply {
+        setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        )
+        setDataSource(target.absolutePath)
+        prepare()
+      }
+
+      player.setOnCompletionListener {
+        synchronized(playbackLock) {
+          if (mediaPlayer === player) {
+            activePlaybackDidFinish = true
+            abandonTransientAudioFocus(ctx)
+          }
+        }
+      }
+
+      player.setOnErrorListener { _, _, _ ->
+        synchronized(playbackLock) {
+          if (mediaPlayer === player) {
+            releasePlayerAndWipeCacheLocked(ctx)
+          }
+        }
+        true
+      }
+
+      synchronized(playbackLock) {
+        if (playbackGeneration.get() != generation) {
+          try {
+            player.release()
+          } catch (_: Throwable) {
+          }
+          target.delete()
+          return mapOf("ok" to false, "statusCode" to 0, "cancelled" to true, "error" to "Playback cancelled.")
+        }
+
+        requestTransientAudioFocus(ctx)
+        mediaPlayer = player
+        activePlaybackCallId = callId
+        activePlaybackFile = target
+        activePlaybackDurationMs = player.duration.coerceAtLeast(0)
+        activePlaybackRate = 1.0f
+        activePlaybackDidFinish = false
+        activePlaybackBuffering = false
+        player.start()
+
+        val state = buildPlaybackStateMapLocked()
+        return mapOf(
+          "ok" to true,
+          "statusCode" to statusCode,
+          "cancelled" to false,
+          "error" to null
+        ) + state
+      }
+    } catch (_: InterruptedException) {
+      try {
+        tempFile?.delete()
+      } catch (_: Throwable) {
+      }
+      return mapOf("ok" to false, "statusCode" to 0, "cancelled" to true, "error" to "Playback cancelled.")
+    } catch (t: Throwable) {
+      try {
+        tempFile?.delete()
+      } catch (_: Throwable) {
+      }
+      synchronized(playbackLock) {
+        if (playbackGeneration.get() == generation) {
+          releasePlayerAndWipeCacheLocked(ctx)
+        }
+      }
+      return mapOf(
+        "ok" to false,
+        "statusCode" to 0,
+        "cancelled" to false,
+        "error" to (t.message ?: "Unable to stream call recording.")
+      )
+    } finally {
+      try {
+        conn?.disconnect()
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("RecordingSync")
 
@@ -928,7 +1281,125 @@ class RecordingSyncModule : Module() {
           if (f.delete()) deleted++
         }
       }
+      synchronized(playbackLock) {
+        if (mediaPlayer == null && !activePlaybackBuffering) {
+          clearPlaybackCacheFiles(ctx)
+        }
+      }
       deleted
+    }
+
+    AsyncFunction("startRecordingPlayback") { options: Map<String, Any?>, promise: Promise ->
+      val ctx = requireContext()
+      val callId = (options["callId"] as? Number)?.toInt() ?: 0
+      val streamUrl = (options["streamUrl"] as? String).orEmpty().trim()
+      val bearerToken = (options["bearerToken"] as? String).orEmpty().trim()
+      if (callId <= 0 || streamUrl.isBlank() || bearerToken.isBlank()) {
+        promise.reject("INVALID_ARGS", "callId, streamUrl, and bearerToken are required.", null)
+        return@AsyncFunction
+      }
+      val gen = playbackGeneration.incrementAndGet()
+      playbackExecutor.execute {
+        try {
+          promise.resolve(startPlaybackInternal(ctx, callId, streamUrl, bearerToken, gen))
+        } catch (t: Throwable) {
+          promise.reject("PLAYBACK_START_ERROR", t.message ?: "Unable to play call recording.", t)
+        }
+      }
+    }
+
+    AsyncFunction("pauseRecordingPlayback") {
+      val ctx = requireContext()
+      synchronized(playbackLock) {
+        try {
+          if (mediaPlayer?.isPlaying == true) {
+            mediaPlayer?.pause()
+          }
+          abandonTransientAudioFocus(ctx)
+        } catch (_: Throwable) {
+        }
+        buildPlaybackStateMapLocked()
+      }
+    }
+
+    AsyncFunction("resumeRecordingPlayback") {
+      val ctx = requireContext()
+      synchronized(playbackLock) {
+        val player = mediaPlayer
+        if (player != null) {
+          try {
+            if (activePlaybackDidFinish) {
+              player.seekTo(0)
+              activePlaybackDidFinish = false
+            }
+            requestTransientAudioFocus(ctx)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && activePlaybackRate != 1.0f) {
+              val params: PlaybackParams = player.playbackParams
+              params.speed = activePlaybackRate
+              player.playbackParams = params
+            }
+            if (!player.isPlaying) {
+              player.start()
+            }
+          } catch (_: Throwable) {
+          }
+        }
+        buildPlaybackStateMapLocked()
+      }
+    }
+
+    AsyncFunction("seekRecordingPlayback") { positionMs: Int ->
+      synchronized(playbackLock) {
+        val player = mediaPlayer
+        if (player != null) {
+          try {
+            val dur = player.duration.coerceAtLeast(0)
+            val clamped = positionMs.coerceIn(0, if (dur > 0) dur else Int.MAX_VALUE)
+            player.seekTo(clamped)
+            if (dur <= 0 || clamped < dur) {
+              activePlaybackDidFinish = false
+            }
+          } catch (_: Throwable) {
+          }
+        }
+        buildPlaybackStateMapLocked()
+      }
+    }
+
+    AsyncFunction("setRecordingPlaybackRate") { rate: Double ->
+      synchronized(playbackLock) {
+        val clamped = rate.toFloat().coerceIn(0.5f, 2.0f)
+        activePlaybackRate = clamped
+        val player = mediaPlayer
+        if (player != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          try {
+            val wasPlaying = player.isPlaying
+            val params: PlaybackParams = player.playbackParams
+            params.speed = clamped
+            player.playbackParams = params
+            if (!wasPlaying && player.isPlaying) {
+              player.pause()
+            }
+          } catch (_: Throwable) {
+          }
+        }
+        buildPlaybackStateMapLocked()
+      }
+    }
+
+    AsyncFunction("getRecordingPlaybackState") {
+      synchronized(playbackLock) {
+        buildPlaybackStateMapLocked()
+      }
+    }
+
+    AsyncFunction("stopRecordingPlayback") {
+      val ctx = requireContext()
+      playbackGeneration.incrementAndGet()
+      synchronized(playbackLock) {
+        releasePlayerAndWipeCacheLocked(ctx)
+      }
+      true
     }
 
     AsyncFunction("deleteSourceRecording") { contentUriStr: String, promise: Promise ->
@@ -1118,6 +1589,12 @@ class RecordingSyncModule : Module() {
     }
 
     OnDestroy {
+      playbackGeneration.incrementAndGet()
+      appContext.reactContext?.let { ctx ->
+        synchronized(playbackLock) {
+          releasePlayerAndWipeCacheLocked(ctx)
+        }
+      }
       pendingFolderPromise?.reject("DESTROYED", "Activity closed before folder picker finished.", null)
       pendingFolderPromise = null
       pendingAudioPromise?.reject("DESTROYED", "Activity closed before audio picker finished.", null)

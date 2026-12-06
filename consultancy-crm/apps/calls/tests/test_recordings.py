@@ -460,3 +460,72 @@ class CallRecordingFeatureTests(TestCase):
         follow_up2.refresh_from_db()
         self.assertIsNone(follow_up2.call_id)
         self.assertEqual(self.api_client.delete(api_delete_url2).status_code, 404)
+
+    def test_caller_can_stream_own_call_recording_via_api_with_range_and_strict_isolation(self):
+        # Upload recording as owning employee
+        self.api_client.force_authenticate(user=self.employee)
+        upload_res = self._upload(
+            self.call.pk,
+            VALID_M4A_BYTES,
+            filename="caller_playback.m4a",
+            duration_seconds=95,
+        )
+        self.assertEqual(upload_res.status_code, 201)
+
+        # Call history API exposes has_recording=True and recording_duration_seconds
+        hist_res = self.api_client.get(
+            f"{reverse('call-submit')}?lead_id={self.lead.pk}"
+        )
+        self.assertEqual(hist_res.status_code, 200)
+        call_item = hist_res.data["results"][0]
+        self.assertTrue(call_item["has_recording"])
+        self.assertEqual(call_item["recording_duration_seconds"], 95)
+
+        stream_url = reverse("call-recording-stream", args=[self.call.pk])
+
+        # Unauthenticated -> 401
+        self.api_client.force_authenticate(user=None)
+        self.assertEqual(self.api_client.get(stream_url).status_code, 401)
+
+        # Inactive employee -> 403
+        self.api_client.force_authenticate(user=self.inactive_employee)
+        self.assertEqual(self.api_client.get(stream_url).status_code, 403)
+
+        # Different caller -> generic 404 (no cross-caller eavesdropping)
+        self.api_client.force_authenticate(user=self.other_employee)
+        self.assertEqual(self.api_client.get(stream_url).status_code, 404)
+
+        # Owning employee streams full audio with audio/* and */* Accept headers (never 406)
+        self.api_client.force_authenticate(user=self.employee)
+        for accept_header in ("audio/*", "*/*", "audio/mp4"):
+            resp = self.api_client.get(stream_url, HTTP_ACCEPT=accept_header)
+            self.assertEqual(resp.status_code, 200, f"Failed for Accept: {accept_header}")
+            self.assertEqual(resp["Accept-Ranges"], "bytes")
+            self.assertEqual(resp["Cache-Control"], "private, no-store")
+            self.assertEqual(resp["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(b"".join(resp.streaming_content), VALID_M4A_BYTES)
+
+        # Owning employee Range request -> HTTP 206 Partial Content
+        partial = self.api_client.get(
+            stream_url,
+            HTTP_ACCEPT="audio/*",
+            HTTP_RANGE="bytes=0-15",
+        )
+        self.assertEqual(partial.status_code, 206)
+        self.assertEqual(partial["Content-Range"], f"bytes 0-15/{len(VALID_M4A_BYTES)}")
+        self.assertEqual(b"".join(partial.streaming_content), VALID_M4A_BYTES[:16])
+
+        # Admin can also stream via API
+        self.api_client.force_authenticate(user=self.admin)
+        admin_resp = self.api_client.get(stream_url, HTTP_ACCEPT="audio/*")
+        self.assertEqual(admin_resp.status_code, 200)
+        self.assertEqual(b"".join(admin_resp.streaming_content), VALID_M4A_BYTES)
+
+        # After Admin deletes recording, caller gets 404
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(
+                self.api_client.delete(reverse("call-recording", args=[self.call.pk])).status_code,
+                204,
+            )
+        self.api_client.force_authenticate(user=self.employee)
+        self.assertEqual(self.api_client.get(stream_url).status_code, 404)

@@ -1,3 +1,5 @@
+import json
+
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
@@ -6,6 +8,7 @@ from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -15,6 +18,7 @@ from apps.calls.audio_utils import (
     validate_and_process_recording,
 )
 from apps.calls.models import Call, CallOutcome, CallRecording
+from apps.calls.recordings import build_recording_stream_response
 from apps.leads.api.serializers import LeadPagination
 
 from apps.calls.services import (
@@ -357,3 +361,47 @@ class CallRecordingView(APIView):
     def delete(self, request, pk: int):
         delete_call_recording(call_id=pk, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AudioWildcardRenderer(BaseRenderer):
+    """Allow DRF content negotiation for audio/* Accept headers on recording streams."""
+
+    media_type = "audio/*"
+    format = "audio"
+    charset = None
+    render_style = "binary"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if data is None:
+            return b""
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+        return json.dumps(data).encode("utf-8")
+
+
+class AnyBinaryRenderer(AudioWildcardRenderer):
+    """Fallback wildcard binary renderer so mobile HTTP clients never hit HTTP 406."""
+
+    media_type = "*/*"
+    format = "bin"
+
+
+class CallRecordingStreamView(APIView):
+    """GET /api/v1/calls/<pk>/recording/stream/ — Authenticated audio stream for caller playback.
+
+    - Supports HTTP Range (206 Partial Content) via build_recording_stream_response.
+    - Active callers (EMPLOYEE / MANAGER) may stream ONLY recordings of their own logged calls.
+    - Active admins may stream any call recording.
+    - Returns generic 404 for missing or non-owned recordings (no enumeration).
+    - Keeps phone storage clean: mobile streams on-demand without persisting audio permanently.
+    """
+
+    permission_classes = [IsAuthenticated, IsActiveCallHistoryUser]
+    renderer_classes = [JSONRenderer, AudioWildcardRenderer, AnyBinaryRenderer]
+
+    def get(self, request, pk: int):
+        qs = CallRecording.objects.select_related("call")
+        if not request.user.is_admin:
+            qs = qs.filter(call__caller=request.user)
+        recording = get_object_or_404(qs, call_id=pk)
+        return build_recording_stream_response(recording, request=request, download=False)

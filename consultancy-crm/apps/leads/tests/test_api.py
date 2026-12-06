@@ -790,6 +790,148 @@ class LeadAPITests(TestCase):
                 bad_resp = self.client.post(status_url, payload, format="json")
                 self.assertEqual(bad_resp.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_caller_can_create_external_lead_call_filter_and_see_in_webcrm(self):
+        from datetime import timedelta
+        import uuid
+        from django.test import Client
+        from django.urls import reverse
+        from django.utils import timezone
+        from apps.calls.models import Call, CallOutcome
+
+        external_url = f"{LEADS_URL}external/"
+
+        # Unauthenticated -> 401
+        self.client.credentials()
+        self.assertEqual(
+            self.client.post(
+                external_url, {"name": "Anon Lead", "phone": "9876543210"}, format="json"
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        # Admin -> 403 (caller-only external lead endpoint)
+        self.authenticate(self.admin)
+        self.assertEqual(
+            self.client.post(
+                external_url, {"name": "Admin Attempt", "phone": "9876543210"}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Active EMPLOYEE adds an External Lead
+        self.authenticate(self.employee)
+        create_resp = self.client.post(
+            external_url,
+            {
+                "name": "  Sana Begum  ",
+                "phone": " +91 98301 11223 ",
+                "course_interest": "B.Sc Nursing",
+                "enquiry_details": "Referred by neighbor",
+                "school": "Modern Public School",
+            },
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED, create_resp.json())
+        data = create_resp.json()
+        self.assertEqual(data["name"], "Sana Begum")
+        self.assertEqual(data["phone"], "+91 98301 11223")
+        self.assertEqual(data["source"], Lead.Source.EXTERNAL)
+        self.assertTrue(data["is_external"])
+        self.assertEqual(data["status"], Lead.Status.NEW)
+        self.assertNotIn("internal_notes", data)
+        self.assertNotIn("assigned_to", data)
+
+        ext_lead = Lead.objects.get(pk=data["id"])
+        self.assertEqual(ext_lead.source, Lead.Source.EXTERNAL)
+        self.assertEqual(ext_lead.assigned_to, self.employee)
+        self.assertEqual(ext_lead.created_by, self.employee)
+        self.assertFalse(ext_lead.is_archived)
+        self.assertEqual(ext_lead.internal_notes, "")
+
+        # Audit history recorded cleanly
+        hist = LeadAssignmentHistory.objects.get(lead=ext_lead)
+        self.assertIsNone(hist.previous_employee)
+        self.assertEqual(hist.new_employee, self.employee)
+        self.assertEqual(hist.changed_by, self.employee)
+        self.assertEqual(hist.reason, "External lead added by caller")
+
+        # Restricted fields / bad inputs rejected with 400
+        for bad_payload in (
+            {"name": "   ", "phone": "9876543210"},
+            {"name": "Valid", "phone": "123"},
+            {"name": "Spoof", "phone": "9876543210", "source": Lead.Source.CRM},
+            {"name": "Spoof", "phone": "9876543210", "assigned_to": self.other_employee.pk},
+            {"name": "Spoof", "phone": "9876543210", "internal_notes": "hack"},
+            {"name": "Spoof", "phone": "9876543210", "is_archived": True},
+        ):
+            with self.subTest(bad_payload=bad_payload):
+                self.assertEqual(
+                    self.client.post(external_url, bad_payload, format="json").status_code,
+                    status.HTTP_400_BAD_REQUEST,
+                )
+
+        # Caller can filter own leads by source=EXTERNAL and source=CRM
+        ext_list = self.client.get(f"{LEADS_URL}?source=EXTERNAL")
+        self.assertEqual(ext_list.status_code, status.HTTP_200_OK)
+        self.assertEqual([row["id"] for row in ext_list.json()["results"]], [ext_lead.pk])
+
+        crm_list = self.client.get(f"{LEADS_URL}?source=CRM")
+        self.assertEqual(crm_list.status_code, status.HTTP_200_OK)
+        self.assertEqual([row["id"] for row in crm_list.json()["results"]], [self.assigned_lead.pk])
+
+        # Caller can immediately log a call against the External Lead
+        outcome = CallOutcome.objects.create(code="EXT_CONNECTED", label="Connected", display_order=1)
+        now = timezone.now()
+        call_resp = self.client.post(
+            "/api/v1/calls/",
+            {
+                "lead_id": ext_lead.pk,
+                "client_event_id": str(uuid.uuid4()),
+                "outcome_code": outcome.code,
+                "started_at": (now - timedelta(minutes=2)).isoformat(),
+                "ended_at": (now - timedelta(minutes=1)).isoformat(),
+                "employee_notes": "Spoke to external lead",
+            },
+            format="json",
+        )
+        self.assertEqual(call_resp.status_code, status.HTTP_201_CREATED, call_resp.json())
+        self.assertTrue(Call.objects.filter(lead=ext_lead, caller=self.employee).exists())
+
+        # Active MANAGER can also add an External Lead assigned to themselves
+        manager = _make_user("ext_lead_manager", User.Role.MANAGER)
+        self.employee.manager = manager
+        self.employee.save(update_fields=["manager"])
+        self.authenticate(manager)
+        mgr_resp = self.client.post(
+            external_url,
+            {"name": "Manager External Lead", "phone": "9830199887"},
+            format="json",
+        )
+        self.assertEqual(mgr_resp.status_code, status.HTTP_201_CREATED)
+        mgr_lead = Lead.objects.get(pk=mgr_resp.json()["id"])
+        self.assertEqual(mgr_lead.source, Lead.Source.EXTERNAL)
+        self.assertEqual(mgr_lead.assigned_to, manager)
+
+        # Web CRM shows External Lead badge & filters cleanly for Admin and Manager
+        web_client = Client()
+        web_client.force_login(self.admin)
+        crm_ext_page = web_client.get(f"{reverse('webcrm:lead-list')}?source=EXTERNAL")
+        self.assertEqual(crm_ext_page.status_code, 200)
+        self.assertContains(crm_ext_page, "Sana Begum")
+        self.assertContains(crm_ext_page, "External Lead")
+        self.assertNotContains(crm_ext_page, "Assigned Student")
+
+        detail_page = web_client.get(reverse("webcrm:lead-detail", args=[ext_lead.pk]))
+        self.assertEqual(detail_page.status_code, 200)
+        self.assertContains(detail_page, "External Lead")
+
+        # Manager sees assigned caller's External Lead on Web CRM too
+        web_client.force_login(manager)
+        mgr_ext_page = web_client.get(f"{reverse('webcrm:lead-list')}?source=EXTERNAL")
+        self.assertEqual(mgr_ext_page.status_code, 200)
+        self.assertContains(mgr_ext_page, "Sana Begum")
+        self.assertContains(mgr_ext_page, "Manager External Lead")
+
     def test_lead_search_filters_and_query_validation(self):
         self.employee.first_name = "Aisha"
         self.employee.last_name = "Khan"

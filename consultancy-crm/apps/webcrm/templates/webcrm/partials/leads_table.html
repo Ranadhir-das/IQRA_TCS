@@ -67,10 +67,13 @@
                   </td>
                 {% endif %}
                 <td>
-                  <div class="d-flex align-items-center gap-2">
+                  <div class="d-flex align-items-center flex-wrap gap-2">
                     <a href="{% url 'webcrm:lead-detail' lead.id %}" class="fw-medium">{{ lead.name }}</a>
+                    {% if lead.is_external %}
+                      <span class="badge bg-warning" title="External lead added by caller{% if lead.created_by %} ({{ lead.created_by.username }}){% endif %}"><span class="badge-dot"></span>External Lead</span>
+                    {% endif %}
                     {% if lead.is_archived %}
-                      <span class="badge bg-warning">Archived</span>
+                      <span class="badge bg-secondary">Archived</span>
                     {% endif %}
                   </div>
                   {% if lead.email %}
@@ -146,7 +149,7 @@
         <ul class="pagination">
           {% if page_obj.has_previous %}
             <li class="page-item">
-              <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;status={{ filters.status|urlencode }}&amp;assigned_to={{ filters.assigned_to|default:'' }}&amp;unassigned={{ filters.unassigned|urlencode }}&amp;archived={{ filters.archived|urlencode }}">
+              <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;status={{ filters.status|urlencode }}&amp;source={{ filters.source|urlencode }}&amp;assigned_to={{ filters.assigned_to|default:'' }}&amp;unassigned={{ filters.unassigned|urlencode }}&amp;archived={{ filters.archived|urlencode }}">
                 {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
                 <span>Previous</span>
               </a>
@@ -157,7 +160,7 @@
           </li>
           {% if page_obj.has_next %}
             <li class="page-item">
-              <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;status={{ filters.status|urlencode }}&amp;assigned_to={{ filters.assigned_to|default:'' }}&amp;unassigned={{ filters.unassigned|urlencode }}&amp;archived={{ filters.archived|urlencode }}">
+              <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;status={{ filters.status|urlencode }}&amp;source={{ filters.source|urlencode }}&amp;assigned_to={{ filters.assigned_to|default:'' }}&amp;unassigned={{ filters.unassigned|urlencode }}&amp;archived={{ filters.archived|urlencode }}">
                 <span>Next</span>
                 {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
               </a>

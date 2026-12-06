@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   ActivityIndicator,
   Alert,
@@ -22,7 +22,12 @@ import { useAutoDialer } from '../../context/AutoDialerContext.tsx';
 import { useAssignedLeads } from '../../hooks/useAssignedLeads.ts';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue.ts';
 import { openNativeDialer } from '../../services/dialer.ts';
-import type { EmployeeLead, LeadStatus } from '../../types/index.ts';
+import { getLastLeadMutationAt } from '../../services/leads.ts';
+import type {
+  EmployeeLead,
+  LeadSourceFilter,
+  LeadStatus,
+} from '../../types/index.ts';
 import { formatRelativeTime, getInitials } from '../../utils/format.ts';
 import { useResponsiveLayout } from '../../utils/responsive.ts';
 
@@ -44,6 +49,7 @@ export default function AssignedLeadsScreen() {
     useResponsiveLayout();
 
   const [searchInput, setSearchInput] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<LeadSourceFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<LeadStatus | 'ALL'>(() => {
     const incoming = params.status?.toUpperCase();
     if (incoming && VALID_STATUS_PARAMS.has(incoming)) {
@@ -74,14 +80,30 @@ export default function AssignedLeadsScreen() {
   } = useAssignedLeads({
     search: debouncedSearch,
     statusFilter,
+    sourceFilter,
   });
 
+  const lastMutationSeenRef = useRef(getLastLeadMutationAt());
+
+  useFocusEffect(
+    useCallback(() => {
+      const latestMutation = getLastLeadMutationAt();
+      if (latestMutation > lastMutationSeenRef.current) {
+        lastMutationSeenRef.current = latestMutation;
+        void refresh();
+      }
+    }, [refresh])
+  );
+
   const hasActiveFilters =
-    Boolean(searchInput.trim()) || statusFilter !== 'ALL';
+    Boolean(searchInput.trim()) ||
+    statusFilter !== 'ALL' ||
+    sourceFilter !== 'ALL';
 
   const clearFilters = () => {
     setSearchInput('');
     setStatusFilter('ALL');
+    setSourceFilter('ALL');
   };
 
   const handleQuickCall = useCallback(async (item: EmployeeLead) => {
@@ -141,10 +163,17 @@ export default function AssignedLeadsScreen() {
         </View>
 
         <View style={styles.metaRow}>
-          <View style={styles.coursePill}>
-            <Text style={styles.coursePillText} numberOfLines={1}>
-              {item.course_interest || 'General Enquiry'}
-            </Text>
+          <View style={styles.metaPillsWrap}>
+            {item.is_external ? (
+              <View style={styles.externalLeadPill}>
+                <Text style={styles.externalLeadPillText}>External Lead</Text>
+              </View>
+            ) : null}
+            <View style={styles.coursePill}>
+              <Text style={styles.coursePillText} numberOfLines={1}>
+                {item.course_interest || 'General Enquiry'}
+              </Text>
+            </View>
           </View>
           <Text style={styles.timestampText}>
             Updated {formatRelativeTime(item.updated_at || item.created_at)}
@@ -306,6 +335,14 @@ export default function AssignedLeadsScreen() {
               ) : null}
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="Add External Lead"
+                onPress={() => router.push('/add-lead')}
+                style={styles.addLeadHeaderBtn}
+              >
+                <Text style={styles.addLeadHeaderBtnText}>+ Add Lead</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel="Open Auto Dialer"
                 onPress={() => router.push('/auto-dialer')}
                 style={styles.autoDialerHeaderBtn}
@@ -377,6 +414,41 @@ export default function AssignedLeadsScreen() {
               );
             })}
           </ScrollView>
+
+          {/* Source Filter Strip (All / CRM / External) */}
+          <View style={styles.sourceFilterRow}>
+            {(
+              [
+                { id: 'ALL', label: 'All Sources' },
+                { id: 'CRM', label: 'CRM Leads' },
+                { id: 'EXTERNAL', label: 'External Leads' },
+              ] as const
+            ).map((opt) => {
+              const selected = sourceFilter === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setSourceFilter(opt.id)}
+                  style={[
+                    styles.sourceFilterPill,
+                    selected && styles.sourceFilterPillSelected,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.sourceFilterPillText,
+                      selected && styles.sourceFilterPillTextSelected,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       </View>
 
@@ -457,10 +529,10 @@ export default function AssignedLeadsScreen() {
               ) : (
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => void refresh()}
+                  onPress={() => router.push('/add-lead')}
                   style={styles.emptyActionBtn}
                 >
-                  <Text style={styles.emptyActionBtnText}>Refresh</Text>
+                  <Text style={styles.emptyActionBtnText}>+ Add External Lead</Text>
                 </Pressable>
               )}
             </View>
@@ -544,6 +616,17 @@ const createStyles = (colors: AppColors) =>
       flexShrink: 0,
       gap: 8,
     },
+    addLeadHeaderBtn: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 999,
+      backgroundColor: colors.success,
+    },
+    addLeadHeaderBtnText: {
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: '#FFFFFF',
+    },
     autoDialerHeaderBtn: {
       paddingHorizontal: 13,
       paddingVertical: 7,
@@ -616,6 +699,56 @@ const createStyles = (colors: AppColors) =>
     filterChipTextSelected: {
       color: colors.onPrimary,
       fontWeight: '700',
+    },
+    sourceFilterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 8,
+    },
+    sourceFilterPill: {
+      flex: 1,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderRadius: 10,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sourceFilterPillSelected: {
+      backgroundColor: colors.warningSoft,
+      borderColor: colors.warning,
+    },
+    sourceFilterPillText: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: colors.secondary,
+    },
+    sourceFilterPillTextSelected: {
+      color: colors.warning,
+      fontWeight: '800',
+    },
+    metaPillsWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+      flex: 1,
+      minWidth: 0,
+    },
+    externalLeadPill: {
+      backgroundColor: colors.warningSoft,
+      paddingHorizontal: 8,
+      paddingVertical: 3.5,
+      borderRadius: 7,
+      flexShrink: 0,
+    },
+    externalLeadPillText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.warning,
     },
     errorWrap: {
       paddingTop: 12,
@@ -703,7 +836,8 @@ const createStyles = (colors: AppColors) =>
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 8,
-      maxWidth: '64%',
+      flexShrink: 1,
+      minWidth: 0,
     },
     coursePillText: {
       fontSize: 12,

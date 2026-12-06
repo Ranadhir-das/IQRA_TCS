@@ -12,6 +12,9 @@
         <span>All leads</span>
       </a>
       <span class="crm-mono-tag">Lead #{{ lead.id }}</span>
+      {% if lead.is_external %}
+        <span class="badge bg-warning"><span class="badge-dot"></span>External Lead</span>
+      {% endif %}
       {% if lead.is_archived %}
         <span class="badge bg-warning"><span class="badge-dot"></span>Archived</span>
       {% else %}
@@ -81,6 +84,16 @@
           <div class="crm-dossier-item">
             <span class="crm-dossier-label">Current status</span>
             <span class="crm-dossier-value">{{ lead.get_status_display }}</span>
+          </div>
+          <div class="crm-dossier-item">
+            <span class="crm-dossier-label">Lead source</span>
+            <span class="crm-dossier-value">
+              {% if lead.is_external %}
+                <span class="badge bg-warning"><span class="badge-dot"></span>External Lead</span>
+              {% else %}
+                <span class="badge bg-info"><span class="badge-dot"></span>CRM Lead</span>
+              {% endif %}
+            </span>
           </div>
           <div class="crm-dossier-item">
             <span class="crm-dossier-label">Primary phone</span>

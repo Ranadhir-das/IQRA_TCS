@@ -12,12 +12,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { CallRecordingPlayer } from '../../components/CallRecordingPlayer.tsx';
 import { ErrorBanner } from '../../components/ErrorBanner.tsx';
 import { DEFAULT_LEADS_PAGE_SIZE } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { fetchActiveCallOutcomes, fetchMyCallHistory } from '../../services/calls.ts';
+import { stopCallRecording } from '../../services/recordingPlayback.ts';
 import { attachManualRecordingToCall } from '../../services/recordingSyncEngine.ts';
 import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
 import type { CallHistoryItem, CallOutcome } from '../../types/index.ts';
@@ -35,6 +37,7 @@ export default function MyCallHistoryScreen() {
   const { horizontalPadding, contentMaxWidth, isCompact } =
     useResponsiveLayout();
   const [attachingCallId, setAttachingCallId] = useState<number | null>(null);
+  const [playingCallId, setPlayingCallId] = useState<number | null>(null);
 
   const [outcomes, setOutcomes] = useState<CallOutcome[]>([]);
   const [selectedOutcomeCode, setSelectedOutcomeCode] = useState<string>('ALL');
@@ -166,6 +169,8 @@ export default function MyCallHistoryScreen() {
       }
       return () => {
         activeControllerRef.current?.abort();
+        setPlayingCallId(null);
+        void stopCallRecording();
       };
     }, [loadPage, selectedOutcomeCode])
   );
@@ -254,6 +259,22 @@ export default function MyCallHistoryScreen() {
           <Text style={styles.notesText}>{item.employee_notes}</Text>
         ) : null}
       </Pressable>
+
+      {item.has_recording ? (
+        <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
+          <CallRecordingPlayer
+            callId={item.id}
+            knownDurationSeconds={
+              item.recording_duration_seconds ?? item.duration_seconds
+            }
+            isActive={playingCallId === item.id}
+            onActivate={(cid) => setPlayingCallId(cid)}
+            onDeactivate={(cid) =>
+              setPlayingCallId((prev) => (prev === cid ? null : prev))
+            }
+          />
+        </View>
+      ) : null}
 
       <View style={styles.cardFooterRow}>
         <Pressable

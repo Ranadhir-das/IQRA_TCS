@@ -7,9 +7,14 @@ from django.db.models import Q
 from django.utils import timezone
 
 LEAD_STATUS_VALUES = ("NEW", "CONTACTED", "INTERESTED", "NOT_INTERESTED", "CONVERTED")
+LEAD_SOURCE_VALUES = ("CRM", "EXTERNAL")
 
 
 class Lead(models.Model):
+    class Source(models.TextChoices):
+        CRM = "CRM", "CRM Lead"
+        EXTERNAL = "EXTERNAL", "External Lead"
+
     class Status(models.TextChoices):
         NEW = "NEW", "New"
         CONTACTED = "CONTACTED", "Contacted"
@@ -35,6 +40,12 @@ class Lead(models.Model):
         choices=Status.choices,
         default=Status.NEW,
     )
+    source = models.CharField(
+        max_length=20,
+        choices=Source.choices,
+        default=Source.CRM,
+        db_index=True,
+    )
     assigned_to = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -59,6 +70,7 @@ class Lead(models.Model):
         ordering = ["-created_at", "-id"]
         indexes = [
             models.Index(fields=["status", "created_at"], name="lead_status_created_idx"),
+            models.Index(fields=["source", "created_at"], name="lead_source_created_idx"),
             models.Index(
                 fields=["assigned_to", "is_archived", "created_at"],
                 name="lead_assignee_archive_idx",
@@ -70,10 +82,18 @@ class Lead(models.Model):
                 name="lead_status_valid",
             ),
             models.CheckConstraint(
+                condition=Q(source__in=LEAD_SOURCE_VALUES),
+                name="lead_source_valid",
+            ),
+            models.CheckConstraint(
                 condition=Q(phone__regex=r"\S"),
                 name="lead_phone_non_whitespace",
             ),
         ]
+
+    @property
+    def is_external(self) -> bool:
+        return self.source == self.Source.EXTERNAL
 
     def clean(self):
         super().clean()

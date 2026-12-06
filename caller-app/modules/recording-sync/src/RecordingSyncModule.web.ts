@@ -5,6 +5,8 @@ import type {
   NativeFolderAccessResult,
   NativePickAudioResult,
   NativePickFolderResult,
+  NativePlaybackStartResult,
+  NativePlaybackState,
   NativeScannedRecording,
   NativeStagedRecording,
   NativeUploadRecordingResponse,
@@ -68,6 +70,77 @@ const WebFallback = {
   },
   async openCallRecordingSettings(): Promise<boolean> {
     return false;
+  },
+  async startRecordingPlayback(): Promise<NativePlaybackStartResult> {
+    return {
+      ok: false,
+      statusCode: 0,
+      cancelled: false,
+      error: 'Call recording playback is available on Android devices.',
+    };
+  },
+  async pauseRecordingPlayback(): Promise<NativePlaybackState> {
+    return {
+      active: false,
+      callId: null,
+      isPlaying: false,
+      isBuffering: false,
+      positionMs: 0,
+      durationMs: 0,
+      playbackRate: 1,
+      didJustFinish: false,
+    };
+  },
+  async resumeRecordingPlayback(): Promise<NativePlaybackState> {
+    return {
+      active: false,
+      callId: null,
+      isPlaying: false,
+      isBuffering: false,
+      positionMs: 0,
+      durationMs: 0,
+      playbackRate: 1,
+      didJustFinish: false,
+    };
+  },
+  async seekRecordingPlayback(): Promise<NativePlaybackState> {
+    return {
+      active: false,
+      callId: null,
+      isPlaying: false,
+      isBuffering: false,
+      positionMs: 0,
+      durationMs: 0,
+      playbackRate: 1,
+      didJustFinish: false,
+    };
+  },
+  async setRecordingPlaybackRate(): Promise<NativePlaybackState> {
+    return {
+      active: false,
+      callId: null,
+      isPlaying: false,
+      isBuffering: false,
+      positionMs: 0,
+      durationMs: 0,
+      playbackRate: 1,
+      didJustFinish: false,
+    };
+  },
+  async getRecordingPlaybackState(): Promise<NativePlaybackState> {
+    return {
+      active: false,
+      callId: null,
+      isPlaying: false,
+      isBuffering: false,
+      positionMs: 0,
+      durationMs: 0,
+      playbackRate: 1,
+      didJustFinish: false,
+    };
+  },
+  async stopRecordingPlayback(): Promise<boolean> {
+    return true;
   },
 };
 

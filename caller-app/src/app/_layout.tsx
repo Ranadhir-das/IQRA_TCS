@@ -124,6 +124,7 @@ function RootNavigator() {
         <Stack.Screen name="login" />
         <Stack.Protected guard={isEmployeeAuthenticated}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="add-lead" />
           <Stack.Screen name="lead-details" />
           <Stack.Screen name="log-call" />
           <Stack.Screen name="schedule-followup" />

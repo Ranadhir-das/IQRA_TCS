@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_LEADS_PAGE_SIZE } from '../constants/config.ts';
 import { fetchAssignedLeads } from '../services/leads.ts';
-import type { EmployeeLead, LeadStatusFilter } from '../types/index.ts';
+import type {
+  EmployeeLead,
+  LeadSourceFilter,
+  LeadStatusFilter,
+} from '../types/index.ts';
 
 export interface UseAssignedLeadsOptions {
   search?: string;
   statusFilter?: LeadStatusFilter;
+  sourceFilter?: LeadSourceFilter;
   pageSize?: number;
   enabled?: boolean;
 }
@@ -26,6 +31,7 @@ export interface UseAssignedLeadsResult {
 export function useAssignedLeads({
   search = '',
   statusFilter = 'ALL',
+  sourceFilter = 'ALL',
   pageSize = DEFAULT_LEADS_PAGE_SIZE,
   enabled = true,
 }: UseAssignedLeadsOptions = {}): UseAssignedLeadsResult {
@@ -71,6 +77,7 @@ export function useAssignedLeads({
             page_size: pageSize,
             search: search.trim() || undefined,
             status: statusFilter === 'ALL' ? undefined : statusFilter,
+            source: sourceFilter === 'ALL' ? undefined : sourceFilter,
           },
           controller.signal
         );
@@ -115,7 +122,7 @@ export function useAssignedLeads({
         }
       }
     },
-    [enabled, pageSize, search, statusFilter]
+    [enabled, pageSize, search, sourceFilter, statusFilter]
   );
 
   useEffect(() => {

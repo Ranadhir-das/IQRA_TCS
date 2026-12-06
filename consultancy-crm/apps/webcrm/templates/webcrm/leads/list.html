@@ -47,7 +47,16 @@
           {% endfor %}
         </select>
       </div>
-      <div class="col-md-3">
+      <div class="col-md-2">
+        <label for="lead-source" class="form-label">Lead source</label>
+        <select id="lead-source" name="source" class="form-select">
+          <option value="">All sources</option>
+          {% for code, label in lead_sources %}
+            <option value="{{ code }}" {% if filters.source == code %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
         <label for="lead-assigned" class="form-label">Assigned employee</label>
         <select id="lead-assigned" name="assigned_to" class="form-select">
           <option value="">Any employee</option>
@@ -68,12 +77,12 @@
           </select>
         </div>
       {% endif %}
-      <div class="col-md-2">
+      <div class="col-md-1">
         <label for="lead-archived" class="form-label">Visibility</label>
         <select id="lead-archived" name="archived" class="form-select">
-          <option value="false" {% if filters.archived == 'false' %}selected{% endif %}>Active leads</option>
-          <option value="true" {% if filters.archived == 'true' %}selected{% endif %}>Archived leads</option>
-          <option value="all" {% if filters.archived == 'all' %}selected{% endif %}>All leads</option>
+          <option value="false" {% if filters.archived == 'false' %}selected{% endif %}>Active</option>
+          <option value="true" {% if filters.archived == 'true' %}selected{% endif %}>Archived</option>
+          <option value="all" {% if filters.archived == 'all' %}selected{% endif %}>All</option>
         </select>
       </div>
       <div class="col-12 mt-2 d-flex justify-content-end gap-2">

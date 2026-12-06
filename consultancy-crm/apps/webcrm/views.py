@@ -865,6 +865,12 @@ def lead_list_view(request):
     else:
         status_filter = ""
 
+    source_filter = (request.GET.get("source") or "").strip().upper()
+    if source_filter in Lead.Source.values:
+        qs = qs.filter(source=source_filter)
+    else:
+        source_filter = ""
+
     unassigned = (request.GET.get("unassigned") or "").strip().lower()
     if scoped_ids is not None:
         unassigned = ""
@@ -907,11 +913,13 @@ def lead_list_view(request):
         "active_nav": "leads",
         "page_obj": page_obj,
         "lead_statuses": Lead.Status.choices,
+        "lead_sources": Lead.Source.choices,
         "employees": _scoped_activity_callers(request.user),
         "active_employees": _active_callers() if request.user.is_admin else User.objects.none(),
         "filters": {
             "search": search_term,
             "status": status_filter,
+            "source": source_filter,
             "assigned_to": selected_assigned_to,
             "unassigned": unassigned,
             "archived": archived,

@@ -6,7 +6,11 @@ from rest_framework.pagination import PageNumberPagination
 
 from apps.accounts.models import User
 from apps.leads.models import Lead, LeadAssignmentHistory, StagedLeadImport
-from apps.leads.services import EMPLOYEE_MUTABLE_LEAD_FIELDS, set_lead_assignment
+from apps.leads.services import (
+    CALLER_CREATABLE_LEAD_FIELDS,
+    EMPLOYEE_MUTABLE_LEAD_FIELDS,
+    set_lead_assignment,
+)
 
 
 class AdminLeadSerializer(serializers.ModelSerializer):
@@ -69,6 +73,8 @@ class AdminLeadSerializer(serializers.ModelSerializer):
             "address",
             "enquiry_details",
             "status",
+            "source",
+            "is_external",
             "assigned_to",
             "assigned_to_username",
             "assigned_to_name",
@@ -81,6 +87,8 @@ class AdminLeadSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "source",
+            "is_external",
             "assigned_to_username",
             "assigned_to_name",
             "created_by",
@@ -182,10 +190,85 @@ class EmployeeLeadSerializer(serializers.ModelSerializer):
             "address",
             "enquiry_details",
             "status",
+            "source",
+            "is_external",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+
+class CallerExternalLeadCreateSerializer(serializers.Serializer):
+    """Strict input serializer for caller-created External Leads (POST /api/v1/leads/external/)."""
+
+    name = serializers.CharField(max_length=200, trim_whitespace=True)
+    phone = serializers.CharField(max_length=32, trim_whitespace=True)
+    alternate_phone = serializers.CharField(
+        max_length=32, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    email = serializers.EmailField(
+        max_length=254, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    father_name = serializers.CharField(
+        max_length=200, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    mother_name = serializers.CharField(
+        max_length=200, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    gender = serializers.CharField(
+        max_length=24, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    school = serializers.CharField(
+        max_length=250, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    stream_12th = serializers.CharField(
+        max_length=120, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    subjects_12th = serializers.CharField(
+        max_length=300, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    course_interest = serializers.CharField(
+        max_length=200, allow_blank=True, required=False, default="", trim_whitespace=True
+    )
+    address = serializers.CharField(
+        max_length=settings.LEAD_IMPORT_MAX_TEXT_LENGTH,
+        allow_blank=True,
+        required=False,
+        default="",
+        trim_whitespace=True,
+    )
+    enquiry_details = serializers.CharField(
+        max_length=settings.LEAD_IMPORT_MAX_TEXT_LENGTH,
+        allow_blank=True,
+        required=False,
+        default="",
+        trim_whitespace=True,
+    )
+
+    allowed_fields = CALLER_CREATABLE_LEAD_FIELDS
+
+    def validate_name(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Student name is required.")
+        return clean
+
+    def validate_phone(self, value: str) -> str:
+        clean = value.strip()
+        digits = "".join(ch for ch in clean if ch.isdigit())
+        if len(digits) < 6:
+            raise serializers.ValidationError(
+                "Enter a valid phone number with at least 6 digits."
+            )
+        return clean
+
+    def validate(self, attrs):
+        unknown = set(self.initial_data) - self.allowed_fields
+        if unknown:
+            raise serializers.ValidationError(
+                {field: "This field is not accepted." for field in sorted(unknown)}
+            )
+        return attrs
 
 
 class EmployeeLeadStatusUpdateSerializer(serializers.Serializer):
@@ -242,12 +325,13 @@ class LeadFilterSerializer(serializers.Serializer):
         trim_whitespace=True,
     )
     status = serializers.ChoiceField(choices=Lead.Status.choices, required=False)
+    source = serializers.ChoiceField(choices=Lead.Source.choices, required=False)
     assigned_to = serializers.IntegerField(min_value=1, required=False)
     unassigned = serializers.CharField(required=False, trim_whitespace=True)
     archived = serializers.CharField(required=False, trim_whitespace=True)
 
     allowed_fields = frozenset(
-        {"search", "status", "assigned_to", "unassigned", "archived"}
+        {"search", "status", "source", "assigned_to", "unassigned", "archived"}
     )
     admin_only_fields = ("assigned_to", "unassigned", "archived")
 

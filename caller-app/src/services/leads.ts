@@ -2,12 +2,24 @@ import { DEFAULT_LEADS_PAGE_SIZE } from '../constants/config.ts';
 import { LEAD_STATUS_META } from '../constants/leads.ts';
 import type {
   AssignedLeadsQueryParams,
+  CallerExternalLeadCreateRequest,
   EmployeeLead,
+  LeadSource,
   LeadStatus,
   PaginatedResponse,
 } from '../types/index.ts';
 import { apiRequest } from './api.ts';
 import { cacheLeadPhone } from './followUps.ts';
+
+let lastLeadMutationAt = 0;
+
+export function markLeadsMutated(): void {
+  lastLeadMutationAt = Date.now();
+}
+
+export function getLastLeadMutationAt(): number {
+  return lastLeadMutationAt;
+}
 
 function normalizeLeadStatus(rawStatus: unknown): LeadStatus {
   if (typeof rawStatus === 'string' && rawStatus in LEAD_STATUS_META) {
@@ -16,12 +28,23 @@ function normalizeLeadStatus(rawStatus: unknown): LeadStatus {
   return 'NEW';
 }
 
+function normalizeLeadSource(rawSource: unknown, rawIsExternal?: unknown): LeadSource {
+  if (typeof rawSource === 'string' && rawSource.toUpperCase() === 'EXTERNAL') {
+    return 'EXTERNAL';
+  }
+  if (rawIsExternal === true) {
+    return 'EXTERNAL';
+  }
+  return 'CRM';
+}
+
 /**
  * Sanitizes a raw lead object into the strict `EmployeeLead` contract (`EmployeeLeadSerializer`),
  * ensuring admin-only fields such as `internal_notes` are never retained.
  */
 export function sanitizeEmployeeLead(raw: unknown): EmployeeLead {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const source = normalizeLeadSource(record.source, record.is_external);
   const lead: EmployeeLead = {
     id: typeof record.id === 'number' ? record.id : Number(record.id ?? 0),
     name: typeof record.name === 'string' ? record.name : '',
@@ -38,6 +61,8 @@ export function sanitizeEmployeeLead(raw: unknown): EmployeeLead {
     address: typeof record.address === 'string' ? record.address : '',
     enquiry_details: typeof record.enquiry_details === 'string' ? record.enquiry_details : '',
     status: normalizeLeadStatus(record.status),
+    source,
+    is_external: source === 'EXTERNAL',
     created_at: typeof record.created_at === 'string' ? record.created_at : '',
     updated_at: typeof record.updated_at === 'string' ? record.updated_at : '',
   };
@@ -70,6 +95,10 @@ export function buildAssignedLeadsQueryString(params: AssignedLeadsQueryParams =
 
   if (params.status && params.status in LEAD_STATUS_META) {
     searchParams.set('status', params.status);
+  }
+
+  if (params.source === 'CRM' || params.source === 'EXTERNAL') {
+    searchParams.set('source', params.source);
   }
 
   const query = searchParams.toString();
@@ -120,5 +149,50 @@ export async function fetchAssignedLeadDetail(
     signal,
   });
 
+  return sanitizeEmployeeLead(response);
+}
+
+/**
+ * Creates a caller-added External Lead assigned directly to the authenticated caller
+ * via `POST /api/v1/leads/external/`.
+ */
+export async function createExternalLead(
+  payload: CallerExternalLeadCreateRequest,
+  signal?: AbortSignal
+): Promise<EmployeeLead> {
+  const cleanName = payload.name.trim();
+  if (!cleanName) {
+    throw new Error('Student name is required.');
+  }
+  const cleanPhone = payload.phone.trim();
+  const digits = cleanPhone.replace(/\D/g, '');
+  if (digits.length < 6) {
+    throw new Error('Enter a valid phone number with at least 6 digits.');
+  }
+
+  const requestBody: CallerExternalLeadCreateRequest = {
+    name: cleanName,
+    phone: cleanPhone,
+    alternate_phone: payload.alternate_phone?.trim() || '',
+    email: payload.email?.trim() || '',
+    father_name: payload.father_name?.trim() || '',
+    mother_name: payload.mother_name?.trim() || '',
+    gender: payload.gender?.trim() || '',
+    school: payload.school?.trim() || '',
+    stream_12th: payload.stream_12th?.trim() || '',
+    subjects_12th: payload.subjects_12th?.trim() || '',
+    course_interest: payload.course_interest?.trim() || '',
+    address: payload.address?.trim() || '',
+    enquiry_details: payload.enquiry_details?.trim() || '',
+  };
+
+  const response = await apiRequest<unknown>('/leads/external/', {
+    method: 'POST',
+    auth: true,
+    body: requestBody,
+    signal,
+  });
+
+  markLeadsMutated();
   return sanitizeEmployeeLead(response);
 }

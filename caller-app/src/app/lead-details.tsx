@@ -12,15 +12,19 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedBackButton } from '../components/AnimatedBackButton.tsx';
+import { CallRecordingPlayer } from '../components/CallRecordingPlayer.tsx';
 import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { LeadStatusBadge } from '../components/LeadStatusBadge.tsx';
 import type { AppColors } from '../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../context/AppThemeContext.tsx';
+import { useAuth } from '../context/AuthContext.tsx';
 import { ApiError } from '../services/api.ts';
 import { fetchMyCallHistory } from '../services/calls.ts';
 import { openNativeDialer } from '../services/dialer.ts';
 import { completeFollowUp, fetchMyFollowUps } from '../services/followUps.ts';
 import { fetchAssignedLeadDetail } from '../services/leads.ts';
+import { stopCallRecording } from '../services/recordingPlayback.ts';
+import { attachManualRecordingToCall } from '../services/recordingSyncEngine.ts';
 import type {
   CallHistoryItem,
   EmployeeFollowUp,
@@ -82,6 +86,7 @@ const fieldStyles = StyleSheet.create({
 export default function LeadDetailsScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
+  const { user } = useAuth();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { horizontalPadding, contentMaxWidth } = useResponsiveLayout();
 
@@ -90,6 +95,12 @@ export default function LeadDetailsScreen() {
     []
   );
   const [recentCalls, setRecentCalls] = useState<CallHistoryItem[]>([]);
+  const [totalCallsCount, setTotalCallsCount] = useState(0);
+  const [callsPageNum, setCallsPageNum] = useState(1);
+  const [callsHasMore, setCallsHasMore] = useState(false);
+  const [loadingMoreCalls, setLoadingMoreCalls] = useState(false);
+  const [playingCallId, setPlayingCallId] = useState<number | null>(null);
+  const [attachingCallId, setAttachingCallId] = useState<number | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -134,7 +145,7 @@ export default function LeadDetailsScreen() {
             previous: null,
             results: [],
           })),
-          fetchMyCallHistory({ lead_id: numericId, page: 1, page_size: 5 }).catch(
+          fetchMyCallHistory({ lead_id: numericId, page: 1, page_size: 20 }).catch(
             () => ({ count: 0, next: null, previous: null, results: [] })
           ),
         ]);
@@ -142,6 +153,9 @@ export default function LeadDetailsScreen() {
         setLead(leadData);
         setPendingFollowUps(followUpsPage.results);
         setRecentCalls(callsPage.results);
+        setTotalCallsCount(callsPage.count);
+        setCallsPageNum(1);
+        setCallsHasMore(Boolean(callsPage.next));
       } catch (err) {
         if (
           err instanceof ApiError &&
@@ -167,11 +181,79 @@ export default function LeadDetailsScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadLeadAndActivity(false);
+      return () => {
+        setPlayingCallId(null);
+        void stopCallRecording();
+      };
     }, [loadLeadAndActivity])
   );
 
+  const handleLoadMoreCalls = async () => {
+    if (!lead || loadingMoreCalls || !callsHasMore) return;
+    setLoadingMoreCalls(true);
+    try {
+      const nextPage = callsPageNum + 1;
+      const res = await fetchMyCallHistory({
+        lead_id: lead.id,
+        page: nextPage,
+        page_size: 20,
+      });
+      setRecentCalls((prev) => {
+        const seen = new Set(prev.map((c) => c.id));
+        const merged = [...prev];
+        for (const item of res.results) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setTotalCallsCount(res.count);
+      setCallsPageNum(nextPage);
+      setCallsHasMore(Boolean(res.next));
+    } catch {
+      // Ignore transient load-more errors
+    } finally {
+      setLoadingMoreCalls(false);
+    }
+  };
+
+  const handleAttachRecording = async (call: CallHistoryItem) => {
+    if (!user?.id || attachingCallId !== null) return;
+    setAttachingCallId(call.id);
+    try {
+      const res = await attachManualRecordingToCall({
+        userId: user.id,
+        callId: call.id,
+        leadId: call.lead_id,
+        leadName: lead?.name || call.lead_name,
+        startedAtIso: call.started_at,
+        endedAtIso: call.ended_at,
+        durationSeconds: call.duration_seconds,
+      });
+      if (!res.cancelled) {
+        Alert.alert(
+          res.uploaded ? 'Recording Synced' : 'Upload Failed',
+          res.message
+        );
+        if (res.uploaded) {
+          setRecentCalls((prev) =>
+            prev.map((c) =>
+              c.id === call.id ? { ...c, has_recording: true } : c
+            )
+          );
+        }
+      }
+    } finally {
+      setAttachingCallId(null);
+    }
+  };
+
   const handleClickToCall = async (rawPhone: string) => {
     setDialerError(null);
+    setPlayingCallId(null);
+    void stopCallRecording();
     try {
       const result = await openNativeDialer(rawPhone);
       setDialerBanner({
@@ -347,6 +429,12 @@ export default function LeadDetailsScreen() {
 
               <View style={styles.heroBadgesRow}>
                 <LeadStatusBadge status={lead.status} />
+                {lead.is_external ? (
+                  <View style={styles.externalLeadBadge}>
+                    <View style={styles.externalLeadDot} />
+                    <Text style={styles.externalLeadBadgeText}>External Lead</Text>
+                  </View>
+                ) : null}
                 {lead.course_interest ? (
                   <View style={styles.courseTag}>
                     <Text style={styles.courseTagText}>
@@ -369,9 +457,9 @@ export default function LeadDetailsScreen() {
                 <View style={styles.activityStripDivider} />
                 <View style={styles.activityStripItem}>
                   <Text style={styles.activityStripValue}>
-                    {recentCalls.length}
+                    {totalCallsCount}
                   </Text>
-                  <Text style={styles.activityStripLabel}>Recent Calls</Text>
+                  <Text style={styles.activityStripLabel}>Logged Calls</Text>
                 </View>
               </View>
 
@@ -535,11 +623,11 @@ export default function LeadDetailsScreen() {
               )}
             </View>
 
-            {/* Recent Call History for This Lead */}
+            {/* Recent Call History & Call Recordings for This Lead */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeaderRow}>
                 <Text style={styles.sectionTitle}>
-                  Recent Calls with This Lead
+                  Call History &amp; Recordings ({totalCallsCount})
                 </Text>
                 <Pressable
                   accessibilityRole="button"
@@ -574,8 +662,66 @@ export default function LeadDetailsScreen() {
                           {call.employee_notes}
                         </Text>
                       ) : null}
+
+                      {call.has_recording ? (
+                        <CallRecordingPlayer
+                          callId={call.id}
+                          knownDurationSeconds={
+                            call.recording_duration_seconds ??
+                            call.duration_seconds
+                          }
+                          isActive={playingCallId === call.id}
+                          onActivate={(cid) => setPlayingCallId(cid)}
+                          onDeactivate={(cid) =>
+                            setPlayingCallId((prev) =>
+                              prev === cid ? null : prev
+                            )
+                          }
+                        />
+                      ) : (
+                        <View style={styles.noAudioRow}>
+                          <Text style={styles.noAudioText}>
+                            No call recording synced
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={attachingCallId !== null}
+                            onPress={() => void handleAttachRecording(call)}
+                            style={({ pressed }) => [
+                              styles.attachAudioMiniBtn,
+                              pressed && styles.buttonPressed,
+                            ]}
+                          >
+                            <Text style={styles.attachAudioMiniBtnText}>
+                              {attachingCallId === call.id
+                                ? 'Uploading…'
+                                : '+ Attach Audio'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      )}
                     </View>
                   ))}
+
+                  {callsHasMore ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={loadingMoreCalls}
+                      onPress={() => void handleLoadMoreCalls()}
+                      style={({ pressed }) => [
+                        styles.loadMoreCallsBtn,
+                        pressed && styles.buttonPressed,
+                      ]}
+                    >
+                      {loadingMoreCalls ? (
+                        <ActivityIndicator size="small" color={colors.primary} />
+                      ) : (
+                        <Text style={styles.loadMoreCallsBtnText}>
+                          Load Older Calls
+                        </Text>
+                      )}
+                    </Pressable>
+                  ) : null}
                 </View>
               )}
             </View>
@@ -656,6 +802,11 @@ export default function LeadDetailsScreen() {
               <DetailField
                 label="Lead ID"
                 value={`#${lead.id}`}
+                colors={colors}
+              />
+              <DetailField
+                label="Lead Source"
+                value={lead.is_external ? 'External Lead' : 'CRM Lead'}
                 colors={colors}
               />
               <DetailField
@@ -768,6 +919,26 @@ const createStyles = (colors: AppColors) =>
       flexWrap: 'wrap',
       gap: 8,
       marginTop: 12,
+    },
+    externalLeadBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.warningSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    externalLeadDot: {
+      width: 6.5,
+      height: 6.5,
+      borderRadius: 3.5,
+      backgroundColor: colors.warning,
+    },
+    externalLeadBadgeText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: colors.warning,
     },
     courseTag: {
       backgroundColor: colors.surfaceMuted,
@@ -991,6 +1162,52 @@ const createStyles = (colors: AppColors) =>
       fontSize: 12,
       color: colors.muted,
       marginTop: 3,
+    },
+    noAudioRow: {
+      marginTop: 10,
+      paddingTop: 9,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    noAudioText: {
+      fontSize: 12,
+      color: colors.muted,
+      fontWeight: '500',
+      flex: 1,
+      minWidth: 0,
+    },
+    attachAudioMiniBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      flexShrink: 0,
+    },
+    attachAudioMiniBtnText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    loadMoreCallsBtn: {
+      marginTop: 4,
+      paddingVertical: 11,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    loadMoreCallsBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primary,
     },
     enquiryBody: {
       fontSize: 14.5,

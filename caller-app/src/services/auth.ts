@@ -18,6 +18,7 @@ import {
   setStoredRefreshToken,
 } from './secureStorage.ts';
 import { clearLeadPhoneCache } from './followUps.ts';
+import { stopCallRecording } from './recordingPlayback.ts';
 
 export const NON_EMPLOYEE_ROLE_MESSAGE =
   'This mobile application is for IQRA TCS callers (employees and managers). Administrators should sign in to the web CRM.';
@@ -173,6 +174,7 @@ export async function logoutEmployee(): Promise<void> {
       await revokeRefreshTokenBestEffort(refreshToken, accessToken);
     }
   } finally {
+    await stopCallRecording();
     clearLeadPhoneCache();
     await clearSessionTokens();
   }

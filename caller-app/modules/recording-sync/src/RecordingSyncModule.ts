@@ -6,6 +6,9 @@ import type {
   NativeFolderAccessResult,
   NativePickAudioResult,
   NativePickFolderResult,
+  NativePlaybackStartOptions,
+  NativePlaybackStartResult,
+  NativePlaybackState,
   NativeScannedRecording,
   NativeStagedRecording,
   NativeUploadRecordingOptions,
@@ -45,6 +48,15 @@ declare class RecordingSyncNativeModule extends NativeModule {
     uriStrings: string[]
   ): Promise<NativeBatchDeleteResult>;
   openCallRecordingSettings(): Promise<boolean>;
+  startRecordingPlayback(
+    options: NativePlaybackStartOptions
+  ): Promise<NativePlaybackStartResult>;
+  pauseRecordingPlayback(): Promise<NativePlaybackState>;
+  resumeRecordingPlayback(): Promise<NativePlaybackState>;
+  seekRecordingPlayback(positionMs: number): Promise<NativePlaybackState>;
+  setRecordingPlaybackRate(rate: number): Promise<NativePlaybackState>;
+  getRecordingPlaybackState(): Promise<NativePlaybackState>;
+  stopRecordingPlayback(): Promise<boolean>;
 }
 
 const nativeModule =
@@ -58,6 +70,9 @@ export type {
   NativeFolderAccessResult,
   NativePickAudioResult,
   NativePickFolderResult,
+  NativePlaybackStartOptions,
+  NativePlaybackStartResult,
+  NativePlaybackState,
   NativeScannedRecording,
   NativeStagedRecording,
   NativeUploadRecordingOptions,

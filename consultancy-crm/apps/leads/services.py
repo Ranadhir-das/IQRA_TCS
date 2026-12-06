@@ -23,6 +23,24 @@ EMPLOYEE_MUTABLE_LEAD_FIELDS = frozenset(
     }
 )
 
+CALLER_CREATABLE_LEAD_FIELDS = frozenset(
+    {
+        "name",
+        "phone",
+        "alternate_phone",
+        "email",
+        "father_name",
+        "mother_name",
+        "gender",
+        "school",
+        "stream_12th",
+        "subjects_12th",
+        "course_interest",
+        "address",
+        "enquiry_details",
+    }
+)
+
 
 def validate_assignment_actor(actor, *, lock=False):
     """Return a current active admin actor, optionally holding a row lock."""
@@ -143,4 +161,70 @@ def update_employee_lead_lifecycle(*, lead_id, actor, **updates):
 
     lead.full_clean()
     lead.save(update_fields=[*update_fields, "updated_at"])
+    return lead
+
+
+@transaction.atomic
+def create_caller_external_lead(*, actor, **fields) -> Lead:
+    """Create a caller-added External Lead assigned directly to the active caller.
+
+    Enforces ``source=Lead.Source.EXTERNAL``, ``assigned_to=caller``,
+    ``created_by=caller``, ``status=Lead.Status.NEW``, and ``is_archived=False``,
+    and records an initial ``LeadAssignmentHistory`` audit entry.
+    """
+    user_model = get_user_model()
+    try:
+        caller = user_model._default_manager.select_for_update().get(
+            pk=getattr(actor, "pk", None)
+        )
+    except user_model.DoesNotExist:
+        raise PermissionDenied("An active caller account is required.") from None
+
+    if not caller.is_active or not caller.is_caller:
+        raise PermissionDenied("An active caller account is required.")
+
+    unknown = set(fields) - CALLER_CREATABLE_LEAD_FIELDS
+    if unknown:
+        raise ValidationError(
+            {field: "This field is not accepted." for field in sorted(unknown)}
+        )
+
+    lead = Lead(
+        name=fields.get("name", ""),
+        phone=fields.get("phone", ""),
+        alternate_phone=fields.get("alternate_phone", ""),
+        email=fields.get("email", ""),
+        father_name=fields.get("father_name", ""),
+        mother_name=fields.get("mother_name", ""),
+        gender=fields.get("gender", ""),
+        school=fields.get("school", ""),
+        stream_12th=fields.get("stream_12th", ""),
+        subjects_12th=fields.get("subjects_12th", ""),
+        course_interest=fields.get("course_interest", ""),
+        address=fields.get("address", ""),
+        enquiry_details=fields.get("enquiry_details", ""),
+        status=Lead.Status.NEW,
+        source=Lead.Source.EXTERNAL,
+        assigned_to=caller,
+        created_by=caller,
+        is_archived=False,
+        internal_notes="",
+    )
+    lead.full_clean()
+    lead.save()
+
+    caller_username, caller_name = _identity_snapshot(caller)
+    LeadAssignmentHistory.objects.create(
+        lead=lead,
+        previous_employee=None,
+        previous_employee_username=None,
+        previous_employee_name=None,
+        new_employee=caller,
+        new_employee_username=caller_username,
+        new_employee_name=caller_name,
+        changed_by=caller,
+        changed_by_username=caller_username,
+        changed_by_name=caller_name,
+        reason="External lead added by caller",
+    )
     return lead

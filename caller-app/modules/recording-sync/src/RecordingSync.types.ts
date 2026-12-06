@@ -78,3 +78,27 @@ export interface NativeDeviceRecordingProfile {
   setupHint: string;
   supportsMediaStoreBatchDelete: boolean;
 }
+
+export interface NativePlaybackStartOptions {
+  callId: number;
+  streamUrl: string;
+  bearerToken: string;
+}
+
+export interface NativePlaybackState {
+  active: boolean;
+  callId: number | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  positionMs: number;
+  durationMs: number;
+  playbackRate: number;
+  didJustFinish: boolean;
+}
+
+export interface NativePlaybackStartResult extends Partial<NativePlaybackState> {
+  ok: boolean;
+  statusCode: number;
+  cancelled?: boolean;
+  error?: string | null;
+}

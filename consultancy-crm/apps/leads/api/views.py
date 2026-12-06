@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from apps.accounts.api.permissions import IsAdminRole, IsEmployeeRole
 from apps.leads.models import Lead, LeadAssignmentHistory
 from apps.leads.services import (
+    create_caller_external_lead,
     set_lead_assignment,
     update_employee_lead_lifecycle,
     validate_assignment_actor,
@@ -21,6 +22,7 @@ from .permissions import IsAdminOrEmployeeRole
 from .serializers import (
     AdminLeadSerializer,
     BulkLeadAssignmentSerializer,
+    CallerExternalLeadCreateSerializer,
     EmployeeLeadSerializer,
     EmployeeLeadStatusUpdateSerializer,
     LeadAssignmentHistorySerializer,
@@ -45,6 +47,7 @@ class LeadListCreateView(generics.ListCreateAPIView):
         {
             "search",
             "status",
+            "source",
             "assigned_to",
             "unassigned",
             "archived",
@@ -54,7 +57,7 @@ class LeadListCreateView(generics.ListCreateAPIView):
         }
     )
     filter_params = frozenset(
-        {"search", "status", "assigned_to", "unassigned", "archived"}
+        {"search", "status", "source", "assigned_to", "unassigned", "archived"}
     )
 
     def get_permissions(self):
@@ -116,6 +119,8 @@ class LeadListCreateView(generics.ListCreateAPIView):
 
         if "status" in filters:
             queryset = queryset.filter(status=filters["status"])
+        if "source" in filters:
+            queryset = queryset.filter(source=filters["source"])
 
         search_term = filters.get("search", "")
         if search_term:
@@ -161,6 +166,24 @@ class LeadDetailView(generics.RetrieveUpdateAPIView):
         else:
             queryset = Lead.objects.filter(assigned_to=user, is_archived=False)
         return queryset.select_related("assigned_to", "created_by")
+
+
+class CallerExternalLeadCreateView(APIView):
+    """Allow an active caller (EMPLOYEE or MANAGER) to add an External Lead assigned to themselves."""
+
+    permission_classes = [IsAuthenticated, IsEmployeeRole]
+
+    def post(self, request):
+        serializer = CallerExternalLeadCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lead = create_caller_external_lead(
+            actor=request.user,
+            **serializer.validated_data,
+        )
+        return Response(
+            EmployeeLeadSerializer(lead).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class EmployeeLeadStatusUpdateView(APIView):

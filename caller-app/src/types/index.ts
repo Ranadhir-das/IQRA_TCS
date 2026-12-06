@@ -87,9 +87,13 @@ export type LeadStatus =
 
 export type LeadStatusFilter = 'ALL' | LeadStatus;
 
+export type LeadSource = 'CRM' | 'EXTERNAL';
+
+export type LeadSourceFilter = 'ALL' | LeadSource;
+
 /**
- * Employee-facing lead representation returned by `GET /api/v1/leads/`
- * and `GET /api/v1/leads/<id>/` (`EmployeeLeadSerializer`).
+ * Employee-facing lead representation returned by `GET /api/v1/leads/`,
+ * `GET /api/v1/leads/<id>/`, and `POST /api/v1/leads/external/` (`EmployeeLeadSerializer`).
  * Excludes admin-only `internal_notes` and assignment metadata.
  */
 export interface EmployeeLead {
@@ -108,8 +112,29 @@ export interface EmployeeLead {
   address?: string;
   enquiry_details: string;
   status: LeadStatus;
+  source: LeadSource;
+  is_external: boolean;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * Request body for `POST /api/v1/leads/external/` (`CallerExternalLeadCreateSerializer`).
+ */
+export interface CallerExternalLeadCreateRequest {
+  name: string;
+  phone: string;
+  alternate_phone?: string;
+  email?: string;
+  father_name?: string;
+  mother_name?: string;
+  gender?: string;
+  school?: string;
+  stream_12th?: string;
+  subjects_12th?: string;
+  course_interest?: string;
+  address?: string;
+  enquiry_details?: string;
 }
 
 /**
@@ -130,6 +155,7 @@ export interface AssignedLeadsQueryParams {
   page_size?: number;
   search?: string;
   status?: LeadStatus;
+  source?: LeadSource;
 }
 
 // ─── Phase 2: Call Outcomes, Call Submissions & Call History ────────────────
@@ -175,6 +201,7 @@ export interface CallSubmissionResponse {
   duration_seconds: number;
   employee_notes: string;
   has_recording?: boolean;
+  recording_duration_seconds?: number | null;
   created_at: string;
 }
 
@@ -195,6 +222,7 @@ export interface CallHistoryItem {
   duration_seconds: number;
   employee_notes: string;
   has_recording?: boolean;
+  recording_duration_seconds?: number | null;
   created_at: string;
 }
 

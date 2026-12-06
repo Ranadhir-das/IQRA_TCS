@@ -80,6 +80,7 @@ class CallHistorySerializer(serializers.ModelSerializer):
     lead_id = serializers.IntegerField(read_only=True)
     lead_name = serializers.CharField(source="lead.name", read_only=True)
     has_recording = serializers.SerializerMethodField()
+    recording_duration_seconds = serializers.SerializerMethodField()
 
     class Meta:
         model = Call
@@ -96,6 +97,7 @@ class CallHistorySerializer(serializers.ModelSerializer):
             "duration_seconds",
             "employee_notes",
             "has_recording",
+            "recording_duration_seconds",
             "created_at",
         ]
         read_only_fields = fields
@@ -105,6 +107,15 @@ class CallHistorySerializer(serializers.ModelSerializer):
             return obj.recording is not None
         except CallRecording.DoesNotExist:
             return False
+
+    def get_recording_duration_seconds(self, obj: Call) -> int | None:
+        try:
+            rec = obj.recording
+        except CallRecording.DoesNotExist:
+            return None
+        if rec is None:
+            return None
+        return rec.duration_seconds
 
 
 class AdminCallHistorySerializer(CallHistorySerializer):
@@ -125,6 +136,7 @@ class AdminCallHistorySerializer(CallHistorySerializer):
             "duration_seconds",
             "employee_notes",
             "has_recording",
+            "recording_duration_seconds",
             "created_at",
         ]
         read_only_fields = fields

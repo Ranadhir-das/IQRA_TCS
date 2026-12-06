@@ -47,6 +47,12 @@ function sanitizeCallHistoryItem(raw: unknown): CallHistoryItem {
         ? record.duration_seconds
         : Number(record.duration_seconds ?? 0),
     employee_notes: typeof record.employee_notes === 'string' ? record.employee_notes : '',
+    has_recording: Boolean(record.has_recording),
+    recording_duration_seconds:
+      typeof record.recording_duration_seconds === 'number' &&
+      Number.isFinite(record.recording_duration_seconds)
+        ? record.recording_duration_seconds
+        : null,
     created_at: typeof record.created_at === 'string' ? record.created_at : '',
   };
 }

@@ -57,6 +57,8 @@ function makeLead(overrides: Partial<EmployeeLead> & { id: number }): EmployeeLe
     course_interest: overrides.course_interest ?? 'B.Tech',
     enquiry_details: overrides.enquiry_details ?? 'Interested in admissions',
     status: overrides.status ?? 'NEW',
+    source: overrides.source ?? 'CRM',
+    is_external: overrides.is_external ?? (overrides.source === 'EXTERNAL'),
     created_at: overrides.created_at ?? '2026-11-17T10:00:00Z',
     updated_at: overrides.updated_at ?? '2026-11-17T10:00:00Z',
   };

@@ -138,7 +138,22 @@
               </td>
               <td class="small text-secondary">{{ call.employee_notes|truncatechars:64|default:"—" }}</td>
               <td class="text-end">
-                <a href="{% url 'webcrm:call-detail' call.id %}" class="btn btn-sm btn-outline-secondary">Inspect</a>
+                <div class="d-inline-flex align-items-center gap-1">
+                  <a href="{% url 'webcrm:call-detail' call.id %}" class="btn btn-sm btn-outline-secondary">Inspect</a>
+                  {% if request.user.is_admin %}
+                    <form method="post" action="{% url 'webcrm:call-delete' call.id %}" class="d-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                      <button type="submit"
+                              class="btn btn-sm btn-outline-danger"
+                              title="Delete call record"
+                              aria-label="Delete Call #{{ call.id }}"
+                              data-confirm="Permanently delete Call #{{ call.id }} for '{{ call.lead.name }}'?{% if call.recording %} Its synced audio recording will also be permanently removed from server storage.{% endif %}">
+                        {% include "webcrm/partials/icon.html" with name="trash-2" size="14" %}
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
               </td>
             </tr>
           {% empty %}

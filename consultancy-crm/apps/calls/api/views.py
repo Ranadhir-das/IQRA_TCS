@@ -17,7 +17,11 @@ from apps.calls.audio_utils import (
 from apps.calls.models import Call, CallOutcome, CallRecording
 from apps.leads.api.serializers import LeadPagination
 
-from apps.calls.services import submit_call
+from apps.calls.services import (
+    delete_call_record,
+    delete_call_recording,
+    submit_call,
+)
 
 from .permissions import (
     IsActiveCallAdmin,
@@ -62,11 +66,12 @@ class CallSubmissionView(generics.ListAPIView):
     )
 
     def get_permissions(self):
-        permission_classes = (
-            [IsAuthenticated, IsActiveCallHistoryUser]
-            if self.request.method in {"GET", "HEAD"}
-            else [IsAuthenticated, IsCallSubmitter]
-        )
+        if self.request.method == "DELETE":
+            permission_classes = [IsAuthenticated, IsActiveCallAdmin]
+        elif self.request.method in {"GET", "HEAD"}:
+            permission_classes = [IsAuthenticated, IsActiveCallHistoryUser]
+        else:
+            permission_classes = [IsAuthenticated, IsCallSubmitter]
         return [permission() for permission in permission_classes]
 
     def get_serializer_class(self):
@@ -132,6 +137,14 @@ class CallHistoryDetailView(generics.RetrieveAPIView):
     permission_classes = [IsAuthenticated, IsActiveCallHistoryUser]
     lookup_url_kwarg = "pk"
 
+    def get_permissions(self):
+        permission_classes = (
+            [IsAuthenticated, IsActiveCallAdmin]
+            if self.request.method == "DELETE"
+            else [IsAuthenticated, IsActiveCallHistoryUser]
+        )
+        return [permission() for permission in permission_classes]
+
     def get_serializer_class(self):
         if self.request.user.is_admin:
             return AdminCallHistorySerializer
@@ -142,6 +155,10 @@ class CallHistoryDetailView(generics.RetrieveAPIView):
         if not self.request.user.is_admin:
             queryset = queryset.filter(caller=self.request.user)
         return queryset.select_related("lead", "recording")
+
+    def delete(self, request, pk: int):
+        delete_call_record(call_id=pk, actor=request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CallOutcomeListView(generics.ListAPIView):
@@ -220,11 +237,12 @@ class CallRecordingView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def get_permissions(self):
-        permission_classes = (
-            [IsAuthenticated, IsActiveCallHistoryUser]
-            if self.request.method in {"GET", "HEAD"}
-            else [IsAuthenticated, IsCallSubmitter]
-        )
+        if self.request.method == "DELETE":
+            permission_classes = [IsAuthenticated, IsActiveCallAdmin]
+        elif self.request.method in {"GET", "HEAD"}:
+            permission_classes = [IsAuthenticated, IsActiveCallHistoryUser]
+        else:
+            permission_classes = [IsAuthenticated, IsCallSubmitter]
         return [permission() for permission in permission_classes]
 
     def get(self, request, pk: int):
@@ -335,3 +353,7 @@ class CallRecordingView(APIView):
             CallRecordingResponseSerializer(recording).data,
             status=status.HTTP_201_CREATED,
         )
+
+    def delete(self, request, pk: int):
+        delete_call_recording(call_id=pk, actor=request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)

@@ -114,7 +114,7 @@ class FollowUp(models.Model):
         "calls.Call",
         null=True,
         blank=True,
-        on_delete=models.PROTECT,
+        on_delete=models.SET_NULL,
         related_name="follow_ups",
     )
     owner_username_snapshot = models.CharField(max_length=150, editable=False)

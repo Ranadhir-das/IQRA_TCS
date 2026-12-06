@@ -289,3 +289,174 @@ class CallRecordingFeatureTests(TestCase):
         self.assertEqual(res.data["source_sha256"], expected_sha)
         self.assertEqual(res.data["original_filename"], "Tuhina Di-2612052037.mp3")
         self.assertEqual(res.data["content_type"], "audio/mpeg")
+
+    def test_admin_can_delete_call_recording_only_via_web_and_api(self):
+        manager = User.objects.create_user(
+            username="rec_manager",
+            password="StrongPassword123!",
+            role=User.Role.MANAGER,
+            is_active=True,
+        )
+        self.employee.manager = manager
+        self.employee.save(update_fields=["manager"])
+
+        # Upload recording as owning employee
+        self.api_client.force_authenticate(user=self.employee)
+        upload_res = self._upload(self.call.pk, VALID_M4A_BYTES, filename="delete_audio.m4a", duration_seconds=95)
+        self.assertEqual(upload_res.status_code, 201)
+        rec = CallRecording.objects.get(call=self.call)
+        stored_path = Path(self.temp_dir) / rec.audio_file.name
+        self.assertTrue(stored_path.is_file())
+
+        web_delete_url = reverse("webcrm:call-recording-delete", args=[self.call.pk])
+        api_delete_url = reverse("call-recording", args=[self.call.pk])
+
+        # Employee & Manager are strictly forbidden (Web CRM & REST API)
+        for non_admin in (self.employee, manager):
+            self.web_client.force_login(non_admin)
+            self.assertEqual(self.web_client.post(web_delete_url).status_code, 403)
+            self.api_client.force_authenticate(user=non_admin)
+            self.assertEqual(self.api_client.delete(api_delete_url).status_code, 403)
+
+        self.assertTrue(CallRecording.objects.filter(call=self.call).exists())
+        self.assertTrue(stored_path.is_file())
+
+        # Admin Web CRM: GET returns 405, pages show delete controls, POST deletes recording + file but keeps Call
+        self.web_client.force_login(self.admin)
+        self.assertEqual(self.web_client.get(web_delete_url).status_code, 405)
+        self.assertContains(self.web_client.get(reverse("webcrm:call-detail", args=[self.call.pk])), web_delete_url)
+        self.assertContains(self.web_client.get(reverse("webcrm:recording-list")), web_delete_url)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.web_client.post(
+                web_delete_url,
+                {"next": reverse("webcrm:recording-list")},
+            )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp["Location"], reverse("webcrm:recording-list"))
+        self.assertFalse(CallRecording.objects.filter(call=self.call).exists())
+        self.assertTrue(Call.objects.filter(pk=self.call.pk).exists())
+        self.assertFalse(stored_path.exists())
+
+        # Deleting a non-existent recording returns 404
+        self.assertEqual(self.web_client.post(web_delete_url).status_code, 404)
+
+        # Re-upload and verify Admin REST API DELETE returns 204 + cleans disk file
+        self.api_client.force_authenticate(user=self.employee)
+        upload_res2 = self._upload(self.call.pk, VALID_MP3_BYTES, filename="delete_audio_api.mp3", duration_seconds=60)
+        self.assertEqual(upload_res2.status_code, 201)
+        rec2 = CallRecording.objects.get(call=self.call)
+        stored_path2 = Path(self.temp_dir) / rec2.audio_file.name
+        self.assertTrue(stored_path2.is_file())
+
+        self.api_client.force_authenticate(user=self.admin)
+        with self.captureOnCommitCallbacks(execute=True):
+            api_resp = self.api_client.delete(api_delete_url)
+        self.assertEqual(api_resp.status_code, 204)
+        self.assertFalse(CallRecording.objects.filter(call=self.call).exists())
+        self.assertTrue(Call.objects.filter(pk=self.call.pk).exists())
+        self.assertFalse(stored_path2.exists())
+        self.assertEqual(self.api_client.delete(api_delete_url).status_code, 404)
+
+    def test_admin_can_delete_call_record_unlinking_followups_and_cleaning_audio(self):
+        from apps.followups.services import create_follow_up
+
+        manager = User.objects.create_user(
+            username="rec_manager_call_del",
+            password="StrongPassword123!",
+            role=User.Role.MANAGER,
+            is_active=True,
+        )
+        self.employee.manager = manager
+        self.employee.save(update_fields=["manager"])
+
+        # Attach recording and a linked FollowUp to self.call
+        self.api_client.force_authenticate(user=self.employee)
+        upload_res = self._upload(self.call.pk, VALID_M4A_BYTES, filename="call_full_del.m4a", duration_seconds=95)
+        self.assertEqual(upload_res.status_code, 201)
+        rec = CallRecording.objects.get(call=self.call)
+        stored_path = Path(self.temp_dir) / rec.audio_file.name
+        self.assertTrue(stored_path.is_file())
+
+        follow_up = create_follow_up(
+            actor=self.employee,
+            lead_id=self.lead.pk,
+            call_id=self.call.pk,
+            scheduled_at=timezone.now() + timedelta(days=1),
+            notes="Follow up after deleted call",
+        )
+        self.assertEqual(follow_up.call_id, self.call.pk)
+
+        web_delete_url = reverse("webcrm:call-delete", args=[self.call.pk])
+        api_delete_url = reverse("call-history-detail", args=[self.call.pk])
+
+        # Employee & Manager are strictly forbidden (Web CRM & REST API)
+        for non_admin in (self.employee, manager):
+            self.web_client.force_login(non_admin)
+            self.assertEqual(self.web_client.post(web_delete_url).status_code, 403)
+            self.api_client.force_authenticate(user=non_admin)
+            self.assertEqual(self.api_client.delete(api_delete_url).status_code, 403)
+
+        self.assertTrue(Call.objects.filter(pk=self.call.pk).exists())
+        self.assertTrue(CallRecording.objects.filter(call=self.call).exists())
+        self.assertTrue(stored_path.is_file())
+
+        # Admin Web CRM: GET -> 405, buttons visible on list & detail, POST deletes Call + Recording + disk file and unlinks FollowUp
+        self.web_client.force_login(self.admin)
+        self.assertEqual(self.web_client.get(web_delete_url).status_code, 405)
+        self.assertContains(self.web_client.get(reverse("webcrm:call-list")), web_delete_url)
+        self.assertContains(self.web_client.get(reverse("webcrm:call-detail", args=[self.call.pk])), web_delete_url)
+
+        deleted_call_pk = self.call.pk
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.web_client.post(web_delete_url)
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp["Location"], reverse("webcrm:call-list"))
+        self.assertFalse(Call.objects.filter(pk=deleted_call_pk).exists())
+        self.assertFalse(CallRecording.objects.filter(call_id=deleted_call_pk).exists())
+        self.assertFalse(stored_path.exists())
+
+        follow_up.refresh_from_db()
+        self.assertIsNone(follow_up.call_id)
+        self.assertEqual(follow_up.lead_id, self.lead.pk)
+        self.assertEqual(self.web_client.post(web_delete_url).status_code, 404)
+
+        # Verify Admin REST API DELETE on a second call with recording + linked FollowUp
+        now = timezone.now().replace(microsecond=0)
+        call2 = Call.objects.create(
+            lead=self.lead,
+            caller=self.employee,
+            client_event_id=uuid.uuid4(),
+            outcome=self.outcome,
+            started_at=now - timedelta(seconds=45),
+            ended_at=now,
+            duration_seconds=45,
+            request_fingerprint="c" * 64,
+            employee_notes="Second call for API delete",
+        )
+        self.api_client.force_authenticate(user=self.employee)
+        upload2 = self._upload(call2.pk, VALID_WAV_BYTES, filename="call2_api_del.wav", duration_seconds=45)
+        self.assertEqual(upload2.status_code, 201)
+        rec2 = CallRecording.objects.get(call=call2)
+        stored_path2 = Path(self.temp_dir) / rec2.audio_file.name
+        self.assertTrue(stored_path2.is_file())
+
+        follow_up2 = create_follow_up(
+            actor=self.employee,
+            lead_id=self.lead.pk,
+            call_id=call2.pk,
+            scheduled_at=timezone.now() + timedelta(days=2),
+            notes="Follow up on API-deleted call",
+        )
+
+        self.api_client.force_authenticate(user=self.admin)
+        api_delete_url2 = reverse("call-history-detail", args=[call2.pk])
+        with self.captureOnCommitCallbacks(execute=True):
+            del_resp = self.api_client.delete(api_delete_url2)
+        self.assertEqual(del_resp.status_code, 204)
+        self.assertFalse(Call.objects.filter(pk=call2.pk).exists())
+        self.assertFalse(CallRecording.objects.filter(call_id=call2.pk).exists())
+        self.assertFalse(stored_path2.exists())
+        follow_up2.refresh_from_db()
+        self.assertIsNone(follow_up2.call_id)
+        self.assertEqual(self.api_client.delete(api_delete_url2).status_code, 404)

@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import logging
 from datetime import timedelta, timezone as datetime_timezone
 
 from django.db import IntegrityError, transaction
@@ -12,7 +13,9 @@ from rest_framework.exceptions import APIException, NotFound, PermissionDenied, 
 from apps.accounts.models import User
 from apps.leads.models import Lead
 
-from .models import Call, CallOutcome
+from .models import Call, CallOutcome, CallRecording
+
+logger = logging.getLogger(__name__)
 
 
 MAX_CALL_DURATION = timedelta(seconds=86400)
@@ -201,3 +204,122 @@ def submit_call(
             return _return_existing_or_conflict(existing, fingerprint)
 
         return call, True
+
+
+def _assert_active_admin(actor) -> User:
+    if (
+        actor is None
+        or not getattr(actor, "is_authenticated", False)
+        or not getattr(actor, "is_active", False)
+        or not getattr(actor, "is_admin", False)
+    ):
+        raise PermissionDenied("Only active administrators can delete call records.")
+    return actor
+
+
+def _schedule_recording_file_cleanup(storage, file_name: str | None) -> None:
+    if not file_name:
+        return
+
+    def _delete_file() -> None:
+        try:
+            storage.delete(file_name)
+        except Exception:
+            logger.warning(
+                "Failed to remove deleted call recording audio file '%s' from storage.",
+                file_name,
+                exc_info=True,
+            )
+
+    transaction.on_commit(_delete_file)
+
+
+@transaction.atomic
+def delete_call_recording(*, call_id: int, actor: User) -> dict:
+    """Permanently delete a CallRecording and remove its audio file from server storage (Admin only)."""
+    admin_actor = _assert_active_admin(actor)
+
+    recording = (
+        CallRecording.objects.select_for_update(of=("self",))
+        .select_related("call", "call__lead")
+        .filter(call_id=call_id)
+        .first()
+    )
+    if recording is None:
+        raise NotFound("Call recording not found.")
+
+    audio_name = recording.audio_file.name if recording.audio_file else ""
+    storage = CallRecording._meta.get_field("audio_file").storage
+    file_size = int(recording.file_size or 0)
+    lead_name = recording.call.lead.name if recording.call and recording.call.lead_id else ""
+
+    recording.delete()
+    _schedule_recording_file_cleanup(storage, audio_name)
+
+    logger.info(
+        "Admin pk=%s ('%s') deleted call recording for call pk=%s (%s bytes).",
+        admin_actor.pk,
+        admin_actor.username,
+        call_id,
+        file_size,
+    )
+    return {
+        "call_id": call_id,
+        "lead_name": lead_name,
+        "freed_bytes": file_size,
+    }
+
+
+@transaction.atomic
+def delete_call_record(*, call_id: int, actor: User) -> dict:
+    """Permanently delete a Call record, any attached CallRecording + audio file, and unlink follow-ups (Admin only)."""
+    admin_actor = _assert_active_admin(actor)
+
+    call = (
+        Call.objects.select_for_update(of=("self",))
+        .select_related("lead")
+        .filter(pk=call_id)
+        .first()
+    )
+    if call is None:
+        raise NotFound("Call record not found.")
+
+    lead_name = call.lead.name if call.lead_id else ""
+    caller_username = call.caller_username_snapshot
+
+    had_recording = False
+    freed_bytes = 0
+    recording = (
+        CallRecording.objects.select_for_update(of=("self",))
+        .filter(call_id=call.pk)
+        .first()
+    )
+    if recording is not None:
+        had_recording = True
+        freed_bytes = int(recording.file_size or 0)
+        audio_name = recording.audio_file.name if recording.audio_file else ""
+        storage = CallRecording._meta.get_field("audio_file").storage
+        recording.delete()
+        _schedule_recording_file_cleanup(storage, audio_name)
+
+    unlinked_followups = call.follow_ups.count()
+    call.delete()
+
+    logger.info(
+        "Admin pk=%s ('%s') deleted call pk=%s (lead='%s', caller='%s', had_recording=%s, unlinked_followups=%s).",
+        admin_actor.pk,
+        admin_actor.username,
+        call_id,
+        lead_name,
+        caller_username,
+        had_recording,
+        unlinked_followups,
+    )
+    return {
+        "call_id": call_id,
+        "lead_name": lead_name,
+        "caller_username": caller_username,
+        "had_recording": had_recording,
+        "freed_bytes": freed_bytes,
+        "unlinked_followups": unlinked_followups,
+    }

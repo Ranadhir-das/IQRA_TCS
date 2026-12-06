@@ -38,6 +38,7 @@ from apps.calls.api.serializers import (
 )
 from apps.calls.models import Call, CallOutcome, CallRecording
 from apps.calls.recordings import build_recording_stream_response
+from apps.calls.services import delete_call_record, delete_call_recording
 from apps.followups.models import FollowUp, FollowUpEvent
 from apps.followups.services import (
     FollowUpConflict,
@@ -2008,6 +2009,49 @@ def call_recording_stream_view(request, pk: int):
     recording = get_object_or_404(rec_qs, call_id=pk)
     download = (request.GET.get("download") or "").strip().lower() in {"1", "true", "yes"}
     return build_recording_stream_response(recording, request=request, download=download)
+
+
+@crm_admin_required
+@require_POST_only
+def call_delete_view(request, pk: int):
+    """POST /crm/calls/<pk>/delete/ — Permanently delete a call record and any attached audio (Admin only)."""
+    try:
+        result = delete_call_record(call_id=pk, actor=request.user)
+    except NotFound:
+        raise Http404("Call record not found.") from None
+    except DRFPermissionDenied as exc:
+        raise DjangoPermissionDenied(_format_drf_error(exc)) from None
+
+    details = []
+    if result["had_recording"]:
+        details.append(f"attached recording removed ({_format_audio_size(result['freed_bytes'])})")
+    if result["unlinked_followups"]:
+        count = result["unlinked_followups"]
+        details.append(f"{count} linked follow-up{'s' if count != 1 else ''} unlinked")
+    suffix = f" ({'; '.join(details)})" if details else ""
+    lead_part = f" for {result['lead_name']}" if result["lead_name"] else ""
+    messages.success(request, f"Call #{pk}{lead_part} has been permanently deleted{suffix}.")
+    return redirect(_safe_next_url(request, "webcrm:call-list"))
+
+
+@crm_admin_required
+@require_POST_only
+def call_recording_delete_view(request, pk: int):
+    """POST /crm/calls/<pk>/recording/delete/ — Permanently delete a synced call audio recording (Admin only)."""
+    try:
+        result = delete_call_recording(call_id=pk, actor=request.user)
+    except NotFound:
+        raise Http404("Call recording not found.") from None
+    except DRFPermissionDenied as exc:
+        raise DjangoPermissionDenied(_format_drf_error(exc)) from None
+
+    freed_label = _format_audio_size(result["freed_bytes"])
+    lead_part = f" ({result['lead_name']})" if result["lead_name"] else ""
+    messages.success(
+        request,
+        f"Call recording for Call #{pk}{lead_part} deleted and {freed_label} freed from server storage.",
+    )
+    return redirect(_safe_next_url(request, "webcrm:recording-list"))
 
 
 @crm_staff_required

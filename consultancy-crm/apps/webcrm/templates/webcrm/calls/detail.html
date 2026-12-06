@@ -25,6 +25,20 @@
       {{ call.started_at|date:"Y-m-d H:i:s" }} IST &middot; Duration {{ call.duration_seconds }}s &middot; Logged by {{ call.caller_username_snapshot }}
     </div>
   </div>
+  {% if request.user.is_admin %}
+    <div class="crm-page-actions">
+      <form method="post" action="{% url 'webcrm:call-delete' call.id %}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{% url 'webcrm:call-list' %}">
+        <button type="submit"
+                class="btn btn-outline-danger"
+                data-confirm="Permanently delete Call #{{ call.id }} for '{{ call.lead.name }}'?{% if recording %} Its synced call recording audio file will also be deleted from server storage.{% endif %}{% if follow_ups %} Linked follow-ups will remain intact but unlinked from this call.{% endif %}">
+          {% include "webcrm/partials/icon.html" with name="trash-2" size="15" %}
+          <span>Delete call record</span>
+        </button>
+      </form>
+    </div>
+  {% endif %}
 </div>
 
 <div class="row">
@@ -37,11 +51,25 @@
           <span>Call recording</span>
         </div>
         {% if recording %}
-          <a href="{% url 'webcrm:call-recording-stream' call.id %}?download=1"
-             class="btn btn-sm btn-outline-secondary">
-            {% include "webcrm/partials/icon.html" with name="download" size="14" %}
-            <span>Download audio</span>
-          </a>
+          <div class="d-inline-flex align-items-center gap-2">
+            <a href="{% url 'webcrm:call-recording-stream' call.id %}?download=1"
+               class="btn btn-sm btn-outline-secondary">
+              {% include "webcrm/partials/icon.html" with name="download" size="14" %}
+              <span>Download audio</span>
+            </a>
+            {% if request.user.is_admin %}
+              <form method="post" action="{% url 'webcrm:call-recording-delete' call.id %}" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{% url 'webcrm:call-detail' call.id %}">
+                <button type="submit"
+                        class="btn btn-sm btn-outline-danger"
+                        data-confirm="Delete the audio recording for Call #{{ call.id }} ({{ recording_size_label }})? The audio file will be permanently removed from server storage while keeping the call log.">
+                  {% include "webcrm/partials/icon.html" with name="trash-2" size="14" %}
+                  <span>Delete audio</span>
+                </button>
+              </form>
+            {% endif %}
+          </div>
         {% else %}
           <span class="badge bg-secondary">Not synced</span>
         {% endif %}

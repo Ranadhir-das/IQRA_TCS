@@ -654,6 +654,8 @@ class ManagerRoleSecurityTestCase(TestCase):
             reverse("webcrm:lead-assign", args=[self.lead1.id]),
             reverse("webcrm:lead-bulk-assign"),
             reverse("webcrm:lead-archive-toggle", args=[self.lead1.id]),
+            reverse("webcrm:call-delete", args=[self.call1.id]),
+            reverse("webcrm:call-recording-delete", args=[self.call1.id]),
             reverse("webcrm:followup-cancel", args=[self.fu1.id]),
             reverse("webcrm:admission-mark-paid", args=[self.adm1.id]),
             reverse("webcrm:admission-cancel", args=[self.adm1.id]),
@@ -664,6 +666,15 @@ class ManagerRoleSecurityTestCase(TestCase):
                 403,
                 f"Expected 403 on POST {url} for MANAGER",
             )
+
+        # Call/recording pages must hide Admin-only delete controls from Manager
+        call_del_url = reverse("webcrm:call-delete", args=[self.call1.id])
+        rec_del_url = reverse("webcrm:call-recording-delete", args=[self.call1.id])
+        self.assertNotContains(client.get(reverse("webcrm:call-list")), call_del_url)
+        call_detail_resp = client.get(reverse("webcrm:call-detail", args=[self.call1.id]))
+        self.assertNotContains(call_detail_resp, call_del_url)
+        self.assertNotContains(call_detail_resp, rec_del_url)
+        self.assertNotContains(client.get(reverse("webcrm:recording-list")), rec_del_url)
 
         # Template check: employee detail page hides password reset, award form, revoke, edit, deactivate
         emp_detail = client.get(reverse("webcrm:employee-detail", args=[self.caller1.id]))

@@ -64,6 +64,14 @@
             <span class="crm-nav-label">Import Leads</span>
           </a>
         </li>
+        <li class="crm-nav-item">
+          <a href="{% url 'webcrm:lead-batch-list' %}"
+             class="crm-nav-link {% if current_url == 'lead-batch-list' or current_url == 'lead-batch-detail' or current_url == 'lead-batch-assign' %}active{% endif %}"
+             title="Import Batches">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="layers" %}</span>
+            <span class="crm-nav-label">Import Batches</span>
+          </a>
+        </li>
         {% endif %}
       </ul>
     </div>

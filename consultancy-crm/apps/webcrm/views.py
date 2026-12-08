@@ -12,7 +12,7 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -51,13 +51,21 @@ from apps.leads.api.serializers import (
     LeadImportPreviewSerializer,
 )
 from apps.leads.import_services import (
+    assign_import_batch_leads,
     cancel_staged_import,
     cleanup_expired_imports,
     commit_staged_import,
+    compute_caller_split_preview,
     create_staged_import,
+    resolve_and_validate_callers,
 )
 from apps.leads.imports import ImportFileError, preview_upload
-from apps.leads.models import Lead, LeadAssignmentHistory, StagedLeadImport
+from apps.leads.models import (
+    Lead,
+    LeadAssignmentHistory,
+    LeadImportBatch,
+    StagedLeadImport,
+)
 from apps.leads.services import (
     set_lead_assignment,
     validate_assignment_actor,
@@ -847,7 +855,7 @@ def dashboard_view(request):
 def lead_list_view(request):
     """GET /crm/leads/ — Search, filter, paginate (Admin: all + bulk-assign; Manager: assigned callers + self)."""
     scoped_ids = _scoped_activity_ids(request.user)
-    qs = Lead.objects.select_related("assigned_to", "created_by")
+    qs = Lead.objects.select_related("assigned_to", "created_by", "import_batch")
     if scoped_ids is not None:
         qs = qs.filter(assigned_to_id__in=scoped_ids)
 
@@ -870,6 +878,12 @@ def lead_list_view(request):
         qs = qs.filter(source=source_filter)
     else:
         source_filter = ""
+
+    batch_raw = (request.GET.get("batch") or "").strip()
+    selected_batch_id = None
+    if request.user.is_admin and batch_raw.isdigit() and int(batch_raw) >= 1:
+        selected_batch_id = int(batch_raw)
+        qs = qs.filter(import_batch_id=selected_batch_id)
 
     unassigned = (request.GET.get("unassigned") or "").strip().lower()
     if scoped_ids is not None:
@@ -914,12 +928,18 @@ def lead_list_view(request):
         "page_obj": page_obj,
         "lead_statuses": Lead.Status.choices,
         "lead_sources": Lead.Source.choices,
+        "import_batches": (
+            list(LeadImportBatch.objects.order_by("-created_at", "-id")[:50])
+            if request.user.is_admin
+            else []
+        ),
         "employees": _scoped_activity_callers(request.user),
         "active_employees": _active_callers() if request.user.is_admin else User.objects.none(),
         "filters": {
             "search": search_term,
             "status": status_filter,
             "source": source_filter,
+            "batch": selected_batch_id,
             "assigned_to": selected_assigned_to,
             "unassigned": unassigned,
             "archived": archived,
@@ -992,7 +1012,7 @@ def lead_detail_view(request, pk: int):
     from apps.admissions.models import Admission
 
     scoped_ids = _scoped_activity_ids(request.user)
-    lead_qs = Lead.objects.select_related("assigned_to", "created_by")
+    lead_qs = Lead.objects.select_related("assigned_to", "created_by", "import_batch")
     if scoped_ids is not None:
         lead_qs = lead_qs.filter(assigned_to_id__in=scoped_ids)
     lead = get_object_or_404(lead_qs, pk=pk)
@@ -1271,9 +1291,71 @@ def lead_bulk_assign_view(request):
     return redirect("webcrm:lead-list")
 
 
+def _import_caller_choices():
+    """Return active callers annotated with active lead queue counts for upload assignment UI."""
+    return list(
+        _active_callers()
+        .annotate(
+            active_lead_count=Count(
+                "assigned_iqra_leads",
+                filter=Q(assigned_iqra_leads__is_archived=False),
+            )
+        )
+        .order_by("role", "first_name", "username")
+    )
+
+
+def _annotated_batches_queryset():
+    """Return LeadImportBatch queryset annotated with live lead counts by status."""
+    return LeadImportBatch.objects.select_related("uploaded_by").annotate(
+        live_total=Count("leads", filter=Q(leads__is_archived=False)),
+        unassigned_count=Count(
+            "leads",
+            filter=Q(leads__is_archived=False, leads__assigned_to__isnull=True),
+        ),
+        new_count=Count(
+            "leads",
+            filter=Q(leads__is_archived=False, leads__status=Lead.Status.NEW),
+        ),
+        contacted_count=Count(
+            "leads",
+            filter=Q(leads__is_archived=False, leads__status=Lead.Status.CONTACTED),
+        ),
+        interested_count=Count(
+            "leads",
+            filter=Q(leads__is_archived=False, leads__status=Lead.Status.INTERESTED),
+        ),
+        converted_count=Count(
+            "leads",
+            filter=Q(leads__is_archived=False, leads__status=Lead.Status.CONVERTED),
+        ),
+        not_interested_count=Count(
+            "leads",
+            filter=Q(leads__is_archived=False, leads__status=Lead.Status.NOT_INTERESTED),
+        ),
+    )
+
+
+def _parse_caller_ids_from_post(request) -> tuple[list[int], str | None]:
+    raw_values = request.POST.getlist("caller_ids")
+    parsed: list[int] = []
+    seen: set[int] = set()
+    for raw in raw_values:
+        val = str(raw).strip()
+        if not val:
+            continue
+        if not val.isdigit() or int(val) < 1:
+            return [], "Invalid caller selection provided."
+        cid = int(val)
+        if cid not in seen:
+            seen.add(cid)
+            parsed.append(cid)
+    return parsed, None
+
+
 @crm_admin_required
 def lead_import_view(request):
-    """GET /crm/leads/import/ — Render the CSV/XLSX import upload screen."""
+    """GET /crm/leads/import/ — Render the CSV/XLSX batch upload screen with caller selector."""
     cleanup_expired_imports()
     form = LeadImportUploadForm()
     return render(
@@ -1282,6 +1364,9 @@ def lead_import_view(request):
         {
             "active_nav": "leads",
             "form": form,
+            "active_callers": _import_caller_choices(),
+            "selected_caller_ids": [],
+            "recent_batches": list(_annotated_batches_queryset()[:8]),
         },
     )
 
@@ -1319,14 +1404,37 @@ def lead_import_template_view(request):
 @crm_admin_required
 @require_POST_only
 def lead_import_preview_view(request):
-    """POST /crm/leads/import/preview/ — Stage and preview CSV/XLSX upload without committing."""
+    """POST /crm/leads/import/preview/ — Stage & preview CSV/XLSX batch upload + caller assignment."""
     cleanup_expired_imports()
     form = LeadImportUploadForm(request.POST, request.FILES)
+    active_callers = _import_caller_choices()
+    recent_batches = list(_annotated_batches_queryset()[:8])
+
+    caller_ids, caller_parse_err = _parse_caller_ids_from_post(request)
+    if caller_parse_err:
+        form.add_error(None, caller_parse_err)
+        return render(
+            request,
+            "webcrm/leads/import.html",
+            {
+                "active_nav": "leads",
+                "form": form,
+                "active_callers": active_callers,
+                "selected_caller_ids": [],
+                "recent_batches": recent_batches,
+            },
+            status=400,
+        )
+
     data = {}
     if "file" in request.FILES:
         data["file"] = request.FILES["file"]
     if "duplicate_policy" in request.POST:
         data["duplicate_policy"] = request.POST["duplicate_policy"]
+    if "batch_name" in request.POST:
+        data["batch_name"] = request.POST["batch_name"]
+    if caller_ids:
+        data["caller_ids"] = caller_ids
 
     serializer = LeadImportPreviewSerializer(data=data)
     if not serializer.is_valid():
@@ -1335,12 +1443,38 @@ def lead_import_preview_view(request):
         return render(
             request,
             "webcrm/leads/import.html",
-            {"active_nav": "leads", "form": form},
+            {
+                "active_nav": "leads",
+                "form": form,
+                "active_callers": active_callers,
+                "selected_caller_ids": caller_ids,
+                "recent_batches": recent_batches,
+            },
+            status=400,
+        )
+
+    try:
+        selected_callers = resolve_and_validate_callers(
+            serializer.validated_data.get("caller_ids"), lock=False
+        )
+    except DRFValidationError as exc:
+        form.add_error(None, _format_drf_error(exc))
+        return render(
+            request,
+            "webcrm/leads/import.html",
+            {
+                "active_nav": "leads",
+                "form": form,
+                "active_callers": active_callers,
+                "selected_caller_ids": caller_ids,
+                "recent_batches": recent_batches,
+            },
             status=400,
         )
 
     upload = serializer.validated_data["file"]
     policy = serializer.validated_data["duplicate_policy"]
+    batch_name_input = serializer.validated_data.get("batch_name", "")
     try:
         preview = preview_upload(upload, duplicate_policy=policy)
     except ImportFileError as exc:
@@ -1348,7 +1482,13 @@ def lead_import_preview_view(request):
         return render(
             request,
             "webcrm/leads/import.html",
-            {"active_nav": "leads", "form": form},
+            {
+                "active_nav": "leads",
+                "form": form,
+                "active_callers": active_callers,
+                "selected_caller_ids": [c.pk for c in selected_callers],
+                "recent_batches": recent_batches,
+            },
             status=400,
         )
 
@@ -1356,6 +1496,28 @@ def lead_import_preview_view(request):
         owner=request.user,
         preview=preview,
         duplicate_policy=policy,
+        original_filename=getattr(upload, "name", "") or "",
+        batch_name=batch_name_input,
+        caller_ids=[c.pk for c in selected_callers],
+    )
+
+    row_data_by_num = {
+        row["row_number"]: row["data"] for row in staged.staged_rows
+    }
+    enriched_preview_rows = []
+    for row in preview["row_results"][:200]:
+        rdata = row_data_by_num.get(row["row_number"], {})
+        enriched_preview_rows.append(
+            {
+                **row,
+                "student_name": rdata.get("name", ""),
+                "student_phone": rdata.get("phone", ""),
+                "course_interest": rdata.get("course_interest", ""),
+            }
+        )
+
+    split_preview = compute_caller_split_preview(
+        preview["summary"]["importable"], selected_callers
     )
     return render(
         request,
@@ -1363,12 +1525,16 @@ def lead_import_preview_view(request):
         {
             "active_nav": "leads",
             "form": LeadImportUploadForm(initial={"duplicate_policy": policy}),
+            "active_callers": active_callers,
+            "selected_caller_ids": [c.pk for c in selected_callers],
             "staged": staged,
             "commit_token": token,
             "header_mapping": preview["mapping"],
             "summary": preview["summary"],
-            "preview_rows": preview["row_results"][:200],
+            "split_preview": split_preview,
+            "preview_rows": enriched_preview_rows,
             "total_preview_rows": len(preview["row_results"]),
+            "recent_batches": recent_batches,
         },
     )
 
@@ -1376,7 +1542,7 @@ def lead_import_preview_view(request):
 @crm_admin_required
 @require_POST_only
 def lead_import_commit_view(request):
-    """POST /crm/leads/import/commit/ — Explicitly commit a staged import."""
+    """POST /crm/leads/import/commit/ — Commit a staged batch and assign leads to selected callers."""
     cleanup_expired_imports()
     if request.POST.get("confirm_commit") != "yes":
         messages.error(
@@ -1385,11 +1551,37 @@ def lead_import_commit_view(request):
         )
         return redirect("webcrm:lead-import")
 
+    active_callers = _import_caller_choices()
+    recent_batches = list(_annotated_batches_queryset()[:8])
+
     raw_id = (request.POST.get("staged_import_id") or "").strip()
     payload = {
         "staged_import_id": int(raw_id) if raw_id.isdigit() else raw_id,
         "commit_token": request.POST.get("commit_token", ""),
     }
+    if "batch_name" in request.POST:
+        payload["batch_name"] = request.POST.get("batch_name", "")
+
+    caller_selection_submitted = request.POST.get("caller_selection_submitted") == "1"
+    if caller_selection_submitted or "caller_ids" in request.POST:
+        caller_ids, caller_err = _parse_caller_ids_from_post(request)
+        if caller_err:
+            messages.error(request, caller_err)
+            return render(
+                request,
+                "webcrm/leads/import.html",
+                {
+                    "active_nav": "leads",
+                    "form": LeadImportUploadForm(),
+                    "active_callers": active_callers,
+                    "selected_caller_ids": [],
+                    "recent_batches": recent_batches,
+                    "commit_error": caller_err,
+                },
+                status=400,
+            )
+        payload["caller_ids"] = caller_ids
+
     serializer = LeadImportCommitSerializer(data=payload)
     if not serializer.is_valid():
         err_text = _format_drf_error(DRFValidationError(serializer.errors))
@@ -1397,29 +1589,66 @@ def lead_import_commit_view(request):
         return render(
             request,
             "webcrm/leads/import.html",
-            {"active_nav": "leads", "form": LeadImportUploadForm(), "commit_error": err_text},
+            {
+                "active_nav": "leads",
+                "form": LeadImportUploadForm(),
+                "active_callers": active_callers,
+                "selected_caller_ids": [],
+                "recent_batches": recent_batches,
+                "commit_error": err_text,
+            },
             status=400,
         )
 
+    commit_kwargs = {
+        "staged_id": serializer.validated_data["staged_import_id"],
+        "token": serializer.validated_data["commit_token"],
+        "owner": request.user,
+        "include_batch_details": True,
+    }
+    if "caller_ids" in serializer.validated_data:
+        commit_kwargs["caller_ids"] = serializer.validated_data["caller_ids"]
+    if "batch_name" in serializer.validated_data:
+        commit_kwargs["batch_name"] = serializer.validated_data["batch_name"]
+
     try:
-        result = commit_staged_import(
-            staged_id=serializer.validated_data["staged_import_id"],
-            token=serializer.validated_data["commit_token"],
-            owner=request.user,
-        )
+        result = commit_staged_import(**commit_kwargs)
     except DRFValidationError as exc:
         err_text = _format_drf_error(exc)
         messages.error(request, err_text)
         return render(
             request,
             "webcrm/leads/import.html",
-            {"active_nav": "leads", "form": LeadImportUploadForm(), "commit_error": err_text},
+            {
+                "active_nav": "leads",
+                "form": LeadImportUploadForm(),
+                "active_callers": active_callers,
+                "selected_caller_ids": [],
+                "recent_batches": recent_batches,
+                "commit_error": err_text,
+            },
             status=400,
         )
 
+    result["staged_import_id"] = serializer.validated_data["staged_import_id"]
+    assigned_callers_count = len(result.get("assignment_summary") or [])
+    if assigned_callers_count == 1:
+        caller_label = result["assignment_summary"][0]["username"]
+        assign_note = f" and assigned to {caller_label}"
+    elif assigned_callers_count > 1:
+        assign_note = f" and split evenly across {assigned_callers_count} callers"
+    else:
+        assign_note = " (unassigned)"
+
     messages.success(
         request,
-        f"Import committed: {result['created']} created, {result['skipped']} skipped, {result['failed']} failed.",
+        f"Batch '{result.get('batch_name', '')}' committed: {result['created']} created{assign_note}, "
+        f"{result['skipped']} skipped, {result['failed']} failed.",
+    )
+    committed_batch = (
+        LeadImportBatch.objects.filter(pk=result.get("batch_id")).first()
+        if result.get("batch_id")
+        else None
     )
     return render(
         request,
@@ -1427,7 +1656,11 @@ def lead_import_commit_view(request):
         {
             "active_nav": "leads",
             "form": LeadImportUploadForm(),
+            "active_callers": _import_caller_choices(),
+            "selected_caller_ids": [],
             "commit_result": result,
+            "committed_batch": committed_batch,
+            "recent_batches": list(_annotated_batches_queryset()[:8]),
         },
     )
 
@@ -1444,12 +1677,164 @@ def lead_import_cancel_view(request, pk: int):
         return render(
             request,
             "webcrm/leads/import.html",
-            {"active_nav": "leads", "form": LeadImportUploadForm(), "commit_error": err_text},
+            {
+                "active_nav": "leads",
+                "form": LeadImportUploadForm(),
+                "active_callers": _import_caller_choices(),
+                "selected_caller_ids": [],
+                "recent_batches": list(_annotated_batches_queryset()[:8]),
+                "commit_error": err_text,
+            },
             status=400,
         )
 
     messages.info(request, "Staged import has been cancelled and discarded.")
     return redirect("webcrm:lead-import")
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def lead_batch_list_view(request):
+    """GET /crm/leads/batches/ — Directory of all CSV/XLSX uploaded lead batches."""
+    qs = _annotated_batches_queryset()
+    search_term = (request.GET.get("search") or "").strip()
+    if search_term:
+        qs = qs.filter(
+            Q(name__icontains=search_term)
+            | Q(original_filename__icontains=search_term)
+        )
+    mode_filter = (request.GET.get("mode") or "").strip().upper()
+    if mode_filter in LeadImportBatch.DistributionMode.values:
+        qs = qs.filter(distribution_mode=mode_filter)
+    else:
+        mode_filter = ""
+
+    qs = qs.order_by("-created_at", "-id")
+    page_obj = _paginate(request, qs, per_page=20)
+    return render(
+        request,
+        "webcrm/leads/batches.html",
+        {
+            "active_nav": "leads",
+            "page_obj": page_obj,
+            "distribution_modes": LeadImportBatch.DistributionMode.choices,
+            "filters": {
+                "search": search_term,
+                "mode": mode_filter,
+            },
+        },
+    )
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def lead_batch_detail_view(request, pk: int):
+    """GET /crm/leads/batches/<pk>/ — Detailed batch progress, per-caller breakdown & distribution controls."""
+    batch = get_object_or_404(_annotated_batches_queryset(), pk=pk)
+
+    leads_qs = (
+        Lead.objects.filter(import_batch=batch, is_archived=False)
+        .select_related("assigned_to", "created_by")
+        .order_by("-created_at", "-id")
+    )
+    status_filter = (request.GET.get("status") or "").strip()
+    if status_filter in Lead.Status.values:
+        leads_qs = leads_qs.filter(status=status_filter)
+    else:
+        status_filter = ""
+
+    caller_raw = (request.GET.get("caller") or "").strip()
+    selected_caller_filter = ""
+    if caller_raw == "unassigned":
+        leads_qs = leads_qs.filter(assigned_to__isnull=True)
+        selected_caller_filter = "unassigned"
+    elif caller_raw.isdigit() and int(caller_raw) >= 1:
+        selected_caller_filter = caller_raw
+        leads_qs = leads_qs.filter(assigned_to_id=int(caller_raw))
+
+    page_obj = _paginate(request, leads_qs, per_page=25)
+
+    # Per-caller breakdown within this batch
+    caller_breakdown = list(
+        Lead.objects.filter(import_batch=batch, is_archived=False, assigned_to__isnull=False)
+        .values(
+            "assigned_to_id",
+            "assigned_to__username",
+            "assigned_to__first_name",
+            "assigned_to__last_name",
+            "assigned_to__role",
+            "assigned_to__designation",
+        )
+        .annotate(
+            total=Count("id"),
+            new_count=Count("id", filter=Q(status=Lead.Status.NEW)),
+            contacted_count=Count("id", filter=Q(status=Lead.Status.CONTACTED)),
+            interested_count=Count("id", filter=Q(status=Lead.Status.INTERESTED)),
+            converted_count=Count("id", filter=Q(status=Lead.Status.CONVERTED)),
+            not_interested_count=Count("id", filter=Q(status=Lead.Status.NOT_INTERESTED)),
+        )
+        .order_by("-total", "assigned_to__username")
+    )
+    for row in caller_breakdown:
+        full = f"{row['assigned_to__first_name'] or ''} {row['assigned_to__last_name'] or ''}".strip()
+        row["full_name"] = full or row["assigned_to__username"]
+
+    return render(
+        request,
+        "webcrm/leads/batch_detail.html",
+        {
+            "active_nav": "leads",
+            "batch": batch,
+            "page_obj": page_obj,
+            "caller_breakdown": caller_breakdown,
+            "active_callers": _import_caller_choices(),
+            "lead_statuses": Lead.Status.choices,
+            "filters": {
+                "status": status_filter,
+                "caller": selected_caller_filter,
+            },
+        },
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def lead_batch_assign_view(request, pk: int):
+    """POST /crm/leads/batches/<pk>/assign/ — Evenly distribute or reassign leads in a batch across selected callers."""
+    batch = get_object_or_404(LeadImportBatch, pk=pk)
+    scope = (request.POST.get("scope") or "unassigned").strip()
+    reason = (request.POST.get("reason") or "").strip()
+    caller_ids, parse_err = _parse_caller_ids_from_post(request)
+    if parse_err:
+        messages.error(request, parse_err)
+        return redirect("webcrm:lead-batch-detail", pk=batch.pk)
+
+    try:
+        result = assign_import_batch_leads(
+            batch_id=batch.pk,
+            actor=request.user,
+            caller_ids=caller_ids,
+            scope=scope,
+            reason=reason,
+        )
+    except DRFValidationError as exc:
+        messages.error(request, _format_drf_error(exc))
+        return redirect("webcrm:lead-batch-detail", pk=batch.pk)
+
+    if result["targeted"] == 0:
+        messages.info(request, "No active leads matched the selected batch scope.")
+    elif not caller_ids:
+        messages.success(
+            request,
+            f"Unassigned {result['changed']} active lead(s) in batch '{batch.name}'.",
+        )
+    else:
+        messages.success(
+            request,
+            f"Batch '{batch.name}' updated: {result['changed']} lead(s) assigned across "
+            f"{len(caller_ids)} caller(s) ({result['unchanged']} unchanged).",
+        )
+    return redirect("webcrm:lead-batch-detail", pk=batch.pk)
 
 
 # ─── 4. Employee Management Views ─────────────────────────────────────────────

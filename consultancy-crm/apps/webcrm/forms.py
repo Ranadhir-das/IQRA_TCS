@@ -215,8 +215,18 @@ class LeadForm(forms.Form):
 
 
 class LeadImportUploadForm(forms.Form):
-    """Upload form for staged CSV/XLSX lead import preview."""
+    """Upload form for staged CSV/XLSX batch lead import preview."""
 
+    batch_name = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "e.g. WBHS Science Dec 2026 (optional — auto-fills from file name)",
+            }
+        ),
+    )
     file = forms.FileField(
         widget=forms.ClearableFileInput(
             attrs={"class": "form-control", "accept": ".csv,.xlsx"}

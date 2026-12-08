@@ -25,6 +25,8 @@ class AdminLeadSerializer(serializers.ModelSerializer):
     )
     assigned_to_username = serializers.SerializerMethodField()
     assigned_to_name = serializers.SerializerMethodField()
+    import_batch_id = serializers.IntegerField(read_only=True)
+    import_batch_name = serializers.SerializerMethodField()
     assignment_reason = serializers.CharField(
         write_only=True,
         required=False,
@@ -78,6 +80,8 @@ class AdminLeadSerializer(serializers.ModelSerializer):
             "assigned_to",
             "assigned_to_username",
             "assigned_to_name",
+            "import_batch_id",
+            "import_batch_name",
             "assignment_reason",
             "internal_notes",
             "is_archived",
@@ -91,6 +95,8 @@ class AdminLeadSerializer(serializers.ModelSerializer):
             "is_external",
             "assigned_to_username",
             "assigned_to_name",
+            "import_batch_id",
+            "import_batch_name",
             "created_by",
             "created_at",
             "updated_at",
@@ -105,6 +111,10 @@ class AdminLeadSerializer(serializers.ModelSerializer):
         if user is None:
             return None
         return user.get_full_name() or user.username
+
+    def get_import_batch_name(self, obj):
+        batch = obj.import_batch
+        return batch.name if batch is not None else None
 
     def validate_phone(self, value):
         value = value.strip()
@@ -326,14 +336,15 @@ class LeadFilterSerializer(serializers.Serializer):
     )
     status = serializers.ChoiceField(choices=Lead.Status.choices, required=False)
     source = serializers.ChoiceField(choices=Lead.Source.choices, required=False)
+    import_batch = serializers.IntegerField(min_value=1, required=False)
     assigned_to = serializers.IntegerField(min_value=1, required=False)
     unassigned = serializers.CharField(required=False, trim_whitespace=True)
     archived = serializers.CharField(required=False, trim_whitespace=True)
 
     allowed_fields = frozenset(
-        {"search", "status", "source", "assigned_to", "unassigned", "archived"}
+        {"search", "status", "source", "import_batch", "assigned_to", "unassigned", "archived"}
     )
-    admin_only_fields = ("assigned_to", "unassigned", "archived")
+    admin_only_fields = ("import_batch", "assigned_to", "unassigned", "archived")
 
     def validate_unassigned(self, value):
         lowered = value.lower()
@@ -477,11 +488,26 @@ class LeadImportPreviewSerializer(serializers.Serializer):
         default=StagedLeadImport.DuplicatePolicy.SKIP,
         required=False,
     )
+    batch_name = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_blank=True,
+        default="",
+        trim_whitespace=True,
+    )
+    caller_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        max_length=200,
+    )
+
+    allowed_fields = frozenset({"file", "duplicate_policy", "batch_name", "caller_ids"})
 
     def validate(self, attrs):
-        if set(self.initial_data) - {"file", "duplicate_policy"}:
+        if set(self.initial_data) - self.allowed_fields:
             raise serializers.ValidationError(
-                "Preview accepts only a file and optional duplicate_policy."
+                "Preview accepts only file, duplicate_policy, batch_name, and caller_ids."
             )
         return attrs
 
@@ -489,10 +515,24 @@ class LeadImportPreviewSerializer(serializers.Serializer):
 class LeadImportCommitSerializer(serializers.Serializer):
     staged_import_id = serializers.IntegerField(min_value=1)
     commit_token = serializers.CharField(max_length=100, trim_whitespace=True)
+    batch_name = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_blank=True,
+        trim_whitespace=True,
+    )
+    caller_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        max_length=200,
+    )
+
+    allowed_fields = frozenset({"staged_import_id", "commit_token", "batch_name", "caller_ids"})
 
     def validate(self, attrs):
-        if set(self.initial_data) != {"staged_import_id", "commit_token"}:
+        if set(self.initial_data) - self.allowed_fields:
             raise serializers.ValidationError(
-                "Commit accepts only staged_import_id and commit_token."
+                "Commit accepts only staged_import_id, commit_token, optional batch_name, and optional caller_ids."
             )
         return attrs

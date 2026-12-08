@@ -95,6 +95,16 @@
               {% endif %}
             </span>
           </div>
+          {% if request.user.is_admin and lead.import_batch %}
+            <div class="crm-dossier-item">
+              <span class="crm-dossier-label">Import batch</span>
+              <span class="crm-dossier-value">
+                <a href="{% url 'webcrm:lead-batch-detail' lead.import_batch.id %}" class="crm-batch-link-pill">
+                  {{ lead.import_batch.name }}
+                </a>
+              </span>
+            </div>
+          {% endif %}
           <div class="crm-dossier-item">
             <span class="crm-dossier-label">Primary phone</span>
             <span class="crm-dossier-value font-monospace">{{ lead.phone }}</span>

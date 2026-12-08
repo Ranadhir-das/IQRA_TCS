@@ -2625,3 +2625,188 @@ textarea.form-control {
     justify-content: center;
   }
 }
+
+/* ==========================================================================
+   14. Lead Import Batches & Multi-Caller Picker
+   ========================================================================== */
+
+.crm-caller-picker {
+  border: 1px solid var(--crm-border);
+  border-radius: var(--radius-md);
+  background-color: var(--crm-surface-subtle);
+  padding: var(--space-4);
+}
+
+.crm-caller-picker-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.crm-caller-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: var(--space-2);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.crm-caller-picker-grid--compact {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  max-height: 240px;
+}
+
+.crm-caller-pick-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  background-color: var(--crm-surface);
+  border: 1px solid var(--crm-border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out),
+              background-color var(--dur-fast) var(--ease-out),
+              box-shadow var(--dur-fast) var(--ease-out);
+  user-select: none;
+}
+
+.crm-caller-pick-card:hover {
+  border-color: var(--crm-primary);
+  background-color: var(--crm-surface);
+}
+
+.crm-caller-pick-card.is-selected {
+  border-color: var(--crm-primary);
+  background-color: var(--crm-primary-soft);
+  box-shadow: 0 0 0 1px var(--crm-primary);
+}
+
+.crm-caller-pick-card .form-check-input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.crm-caller-pick-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.crm-caller-pick-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--crm-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-caller-pick-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--crm-muted);
+}
+
+.crm-caller-split-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.crm-batch-commit-panel {
+  border: 1px solid var(--crm-border);
+  border-radius: var(--radius-md);
+  background-color: var(--crm-surface);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-sm);
+}
+
+.crm-batch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 98, 136, 0.24);
+  background-color: var(--crm-primary-soft);
+  color: var(--crm-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.crm-batch-pill strong {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: var(--crm-primary);
+  color: #ffffff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-batch-pill--sm {
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
+
+.crm-batch-pill--sm strong {
+  min-width: 17px;
+  height: 16px;
+  font-size: 10.5px;
+}
+
+.crm-batch-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(15, 98, 136, 0.25);
+  background-color: var(--crm-primary-soft);
+  color: var(--crm-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.crm-batch-link-pill:hover {
+  border-color: var(--crm-primary);
+  text-decoration: none;
+  color: var(--crm-primary-hover);
+}
+
+.crm-batch-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@media (max-width: 1100px) {
+  .crm-batch-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 576px) {
+  .crm-batch-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .crm-caller-picker-grid,
+  .crm-caller-picker-grid--compact {
+    grid-template-columns: 1fr;
+  }
+}

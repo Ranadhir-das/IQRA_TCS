@@ -427,4 +427,127 @@
     },
     true
   );
+
+  /* 8. Multi-Caller Batch Upload & Distribution Picker (CSP-safe) */
+  function syncCallerPicker(picker) {
+    if (!picker) return;
+    var inputs = Array.prototype.slice.call(
+      picker.querySelectorAll(".crm-caller-pick-input")
+    );
+    var selected = [];
+    inputs.forEach(function (cb) {
+      var card = cb.closest(".crm-caller-pick-card");
+      if (cb.checked) {
+        selected.push(cb);
+        if (card) card.classList.add("is-selected");
+      } else if (card) {
+        card.classList.remove("is-selected");
+      }
+    });
+
+    var countBadge = picker.querySelector("[data-caller-selected-count]");
+    if (countBadge) {
+      countBadge.textContent = selected.length + " selected";
+    }
+
+    var totalAttr = picker.getAttribute("data-total-leads");
+    var hasTotal = totalAttr !== null && totalAttr !== "";
+    var totalLeads = hasTotal ? Math.max(0, parseInt(totalAttr, 10) || 0) : null;
+
+    var summaryEl = picker.querySelector("[data-caller-picker-summary]");
+    if (summaryEl) {
+      if (selected.length === 0) {
+        summaryEl.textContent = hasTotal
+          ? "No callers selected — " + totalLeads + " lead(s) will remain unassigned."
+          : "Leave unchecked to import as Unassigned, pick 1 caller for all leads, or pick multiple callers to split evenly.";
+      } else if (selected.length === 1) {
+        var oneName = selected[0].getAttribute("data-caller-name") || "selected caller";
+        summaryEl.textContent = hasTotal
+          ? "All " + totalLeads + " lead(s) will be assigned to " + oneName + "."
+          : "1 caller selected (" + oneName + ") — all imported leads will be assigned to them.";
+      } else {
+        if (hasTotal) {
+          var baseEach = Math.floor(totalLeads / selected.length);
+          var rem = totalLeads % selected.length;
+          var rangeText = rem > 0 ? baseEach + "–" + (baseEach + 1) : String(baseEach);
+          summaryEl.textContent =
+            totalLeads +
+            " lead(s) will be split evenly across " +
+            selected.length +
+            " callers (" +
+            rangeText +
+            " each).";
+        } else {
+          summaryEl.textContent =
+            selected.length +
+            " callers selected — imported leads will be split evenly across them (round-robin).";
+        }
+      }
+    }
+
+    var chipsEl = picker.querySelector("[data-caller-split-chips]");
+    if (chipsEl && hasTotal) {
+      while (chipsEl.firstChild) {
+        chipsEl.removeChild(chipsEl.firstChild);
+      }
+      if (selected.length === 0) {
+        var emptyBadge = document.createElement("span");
+        emptyBadge.className = "badge bg-secondary";
+        emptyBadge.textContent = "Unassigned (" + totalLeads + " leads)";
+        chipsEl.appendChild(emptyBadge);
+      } else {
+        var base = Math.floor(totalLeads / selected.length);
+        var remainder = totalLeads % selected.length;
+        selected.forEach(function (cb, idx) {
+          var assigned = base + (idx < remainder ? 1 : 0);
+          var pill = document.createElement("span");
+          pill.className = "crm-batch-pill";
+          var nameSpan = document.createElement("span");
+          nameSpan.textContent = cb.getAttribute("data-caller-name") || cb.getAttribute("data-caller-username") || "Caller";
+          var countStrong = document.createElement("strong");
+          countStrong.textContent = String(assigned);
+          pill.appendChild(nameSpan);
+          pill.appendChild(countStrong);
+          chipsEl.appendChild(pill);
+        });
+      }
+    }
+  }
+
+  document.querySelectorAll("[data-caller-picker]").forEach(syncCallerPicker);
+
+  document.addEventListener("click", function (event) {
+    var actionBtn = event.target.closest("[data-caller-action]");
+    if (!actionBtn) return;
+    var picker = actionBtn.closest("[data-caller-picker]");
+    if (!picker) return;
+    event.preventDefault();
+    var action = actionBtn.getAttribute("data-caller-action");
+    var checkState = action === "select-all";
+    picker.querySelectorAll(".crm-caller-pick-input:not(:disabled)").forEach(function (cb) {
+      cb.checked = checkState;
+    });
+    syncCallerPicker(picker);
+  });
+
+  document.addEventListener("change", function (event) {
+    if (event.target && event.target.classList && event.target.classList.contains("crm-caller-pick-input")) {
+      syncCallerPicker(event.target.closest("[data-caller-picker]"));
+      return;
+    }
+    if (event.target && event.target.hasAttribute && event.target.hasAttribute("data-batch-scope-select")) {
+      var form = event.target.closest("form");
+      var picker = form ? form.querySelector("[data-caller-picker]") : null;
+      if (picker) {
+        var nextTotal =
+          event.target.value === "all_active"
+            ? picker.getAttribute("data-all-leads")
+            : picker.getAttribute("data-unassigned-leads");
+        if (nextTotal !== null) {
+          picker.setAttribute("data-total-leads", nextTotal);
+          syncCallerPicker(picker);
+        }
+      }
+    }
+  });
 })();

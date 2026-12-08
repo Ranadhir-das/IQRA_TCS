@@ -19,6 +19,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import User
 from apps.leads.import_services import (
+    assign_import_batch_leads,
     cleanup_expired_imports,
     commit_staged_import,
     create_staged_import,
@@ -26,7 +27,7 @@ from apps.leads.import_services import (
 )
 from apps.leads import import_services
 from apps.leads.imports import ImportFileError, normalize_phone, preview_upload
-from apps.leads.models import Lead, LeadAssignmentHistory, StagedLeadImport
+from apps.leads.models import Lead, LeadAssignmentHistory, LeadImportBatch, StagedLeadImport
 from apps.leads.middleware import LeadImportUploadLimitMiddleware
 
 
@@ -727,3 +728,237 @@ class DurableImportClaimTests(TransactionTestCase):
         self.assertEqual(self.staged.state, StagedLeadImport.State.FAILED)
         self.assertEqual(self.staged.staged_rows, [])
         self.assertEqual(self.staged.preview_rows, [])
+
+
+class LeadImportBatchAndCallerAssignmentTests(TestCase):
+    """Tests for LeadImportBatch creation, upload-time caller assignment, round-robin splitting, and redistribution."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = make_user("batch_admin", User.Role.ADMIN)
+        self.caller_a = make_user("batch_caller_a", User.Role.EMPLOYEE)
+        self.caller_b = make_user("batch_caller_b", User.Role.EMPLOYEE)
+        self.manager_caller = make_user("batch_mgr_caller", User.Role.MANAGER)
+        self.inactive_caller = make_user("batch_inactive", User.Role.EMPLOYEE)
+        self.inactive_caller.is_active = False
+        self.inactive_caller.save(update_fields=["is_active"])
+
+    def auth(self, user):
+        token = str(RefreshToken.for_user(user).access_token)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def test_preview_and_commit_with_multiple_callers_creates_batch_and_splits_evenly(self):
+        self.auth(self.admin)
+        csv_body = (
+            "Student Name,Primary Phone,Course Interest\n"
+            "Student 1,9811100001,MBBS\n"
+            "Student 2,9811100002,B.Tech\n"
+            "Student 3,9811100003,MBA\n"
+            "Student 4,9811100004,BBA\n"
+            "Student 5,9811100005,BCA\n"
+        )
+        preview = self.client.post(
+            PREVIEW_URL,
+            {
+                "file": csv_file(csv_body, name="april_neet.csv"),
+                "duplicate_policy": "skip_duplicates",
+                "batch_name": "April NEET Campaign",
+                "caller_ids": [self.caller_a.pk, self.manager_caller.pk],
+            },
+            format="multipart",
+        )
+        self.assertEqual(preview.status_code, status.HTTP_201_CREATED)
+        pdata = preview.json()
+        self.assertEqual(pdata["batch_name"], "April NEET Campaign")
+        self.assertEqual(pdata["original_filename"], "april_neet.csv")
+        self.assertEqual(pdata["selected_caller_ids"], [self.caller_a.pk, self.manager_caller.pk])
+        self.assertEqual(len(pdata["split_preview"]), 2)
+        self.assertEqual(pdata["split_preview"][0]["assigned_count"], 3)
+        self.assertEqual(pdata["split_preview"][1]["assigned_count"], 2)
+
+        commit = self.client.post(
+            COMMIT_URL,
+            {
+                "staged_import_id": pdata["staged_import_id"],
+                "commit_token": pdata["commit_token"],
+            },
+            format="json",
+        )
+        self.assertEqual(commit.status_code, status.HTTP_200_OK)
+        cdata = commit.json()
+        self.assertEqual(cdata["created"], 5)
+        self.assertEqual(cdata["batch_name"], "April NEET Campaign")
+        self.assertEqual(cdata["distribution_mode"], LeadImportBatch.DistributionMode.ROUND_ROBIN)
+        self.assertEqual(cdata["assigned_count"], 5)
+
+        batch = LeadImportBatch.objects.get(pk=cdata["batch_id"])
+        self.assertEqual(batch.name, "April NEET Campaign")
+        self.assertEqual(batch.original_filename, "april_neet.csv")
+        self.assertEqual(batch.created_count, 5)
+        self.assertEqual(Lead.objects.filter(import_batch=batch).count(), 5)
+        self.assertEqual(Lead.objects.filter(import_batch=batch, assigned_to=self.caller_a).count(), 3)
+        self.assertEqual(Lead.objects.filter(import_batch=batch, assigned_to=self.manager_caller).count(), 2)
+        self.assertEqual(LeadAssignmentHistory.objects.filter(lead__import_batch=batch).count(), 5)
+
+        # Admin can filter /api/v1/leads/?import_batch=<id>
+        list_resp = self.client.get(f"/api/v1/leads/?import_batch={batch.pk}")
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_resp.json()["count"], 5)
+        self.assertEqual(list_resp.json()["results"][0]["import_batch_id"], batch.pk)
+        self.assertEqual(list_resp.json()["results"][0]["import_batch_name"], "April NEET Campaign")
+
+        # Employee cannot pass import_batch filter
+        self.auth(self.caller_a)
+        emp_resp = self.client.get(f"/api/v1/leads/?import_batch={batch.pk}")
+        self.assertEqual(emp_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_caller_on_commit_rejected_without_burning_staged_import(self):
+        self.auth(self.admin)
+        csv_body = "Student Name,Primary Phone\nSafe Row,9811200001\nSafe Row 2,9811200002\n"
+        preview = self.client.post(
+            PREVIEW_URL,
+            {"file": csv_file(csv_body, name="retry.csv"), "duplicate_policy": "skip_duplicates"},
+            format="multipart",
+        )
+        self.assertEqual(preview.status_code, status.HTTP_201_CREATED)
+        pdata = preview.json()
+
+        # Inactive caller rejected on commit -> 400 and stage stays STAGED
+        bad_inactive = self.client.post(
+            COMMIT_URL,
+            {
+                "staged_import_id": pdata["staged_import_id"],
+                "commit_token": pdata["commit_token"],
+                "caller_ids": [self.inactive_caller.pk],
+            },
+            format="json",
+        )
+        self.assertEqual(bad_inactive.status_code, status.HTTP_400_BAD_REQUEST)
+        stage = StagedLeadImport.objects.get(pk=pdata["staged_import_id"])
+        self.assertEqual(stage.state, StagedLeadImport.State.STAGED)
+
+        # Admin user rejected as caller -> 400 and stage STILL stays STAGED
+        bad_admin = self.client.post(
+            COMMIT_URL,
+            {
+                "staged_import_id": pdata["staged_import_id"],
+                "commit_token": pdata["commit_token"],
+                "caller_ids": [self.admin.pk],
+            },
+            format="json",
+        )
+        self.assertEqual(bad_admin.status_code, status.HTTP_400_BAD_REQUEST)
+        stage.refresh_from_db()
+        self.assertEqual(stage.state, StagedLeadImport.State.STAGED)
+
+        # Now commit with valid single caller succeeds cleanly
+        good_commit = self.client.post(
+            COMMIT_URL,
+            {
+                "staged_import_id": pdata["staged_import_id"],
+                "commit_token": pdata["commit_token"],
+                "batch_name": "Recovered Batch",
+                "caller_ids": [self.caller_b.pk],
+            },
+            format="json",
+        )
+        self.assertEqual(good_commit.status_code, status.HTTP_200_OK)
+        self.assertEqual(good_commit.json()["distribution_mode"], LeadImportBatch.DistributionMode.SINGLE)
+        self.assertEqual(Lead.objects.filter(assigned_to=self.caller_b).count(), 2)
+
+    def test_commit_can_override_step1_callers_to_unassigned(self):
+        self.auth(self.admin)
+        csv_body = "Student Name,Primary Phone\nOverride One,9811300001\n"
+        preview = self.client.post(
+            PREVIEW_URL,
+            {
+                "file": csv_file(csv_body, name="override.csv"),
+                "duplicate_policy": "skip_duplicates",
+                "caller_ids": [self.caller_a.pk],
+            },
+            format="multipart",
+        )
+        self.assertEqual(preview.status_code, status.HTTP_201_CREATED)
+        pdata = preview.json()
+
+        commit = self.client.post(
+            COMMIT_URL,
+            {
+                "staged_import_id": pdata["staged_import_id"],
+                "commit_token": pdata["commit_token"],
+                "caller_ids": [],
+            },
+            format="json",
+        )
+        self.assertEqual(commit.status_code, status.HTTP_200_OK)
+        self.assertEqual(commit.json()["distribution_mode"], LeadImportBatch.DistributionMode.UNASSIGNED)
+        lead = Lead.objects.get(phone="9811300001")
+        self.assertIsNone(lead.assigned_to)
+        self.assertFalse(LeadAssignmentHistory.objects.filter(lead=lead).exists())
+
+    def test_assign_import_batch_leads_unassigned_and_all_active_scopes(self):
+        batch = LeadImportBatch.objects.create(
+            name="Redistribution Batch",
+            original_filename="redist.csv",
+            uploaded_by=self.admin,
+            distribution_mode=LeadImportBatch.DistributionMode.UNASSIGNED,
+            total_rows=4,
+            created_count=4,
+        )
+        lead1 = Lead.objects.create(name="L1", phone="9811400001", import_batch=batch, assigned_to=self.caller_a)
+        lead2 = Lead.objects.create(name="L2", phone="9811400002", import_batch=batch)
+        lead3 = Lead.objects.create(name="L3", phone="9811400003", import_batch=batch)
+        archived_lead = Lead.objects.create(
+            name="L4 Archived", phone="9811400004", import_batch=batch, is_archived=True
+        )
+
+        # scope="unassigned" requires at least 1 caller
+        with self.assertRaises(ValidationError):
+            assign_import_batch_leads(
+                batch_id=batch.pk, actor=self.admin, caller_ids=[], scope="unassigned"
+            )
+
+        # Assign only unassigned leads (lead2 & lead3) evenly to caller_b & manager_caller
+        res1 = assign_import_batch_leads(
+            batch_id=batch.pk,
+            actor=self.admin,
+            caller_ids=[self.caller_b.pk, self.manager_caller.pk],
+            scope="unassigned",
+            reason="Assign remaining",
+        )
+        self.assertEqual(res1["targeted"], 2)
+        self.assertEqual(res1["changed"], 2)
+        lead1.refresh_from_db()
+        lead2.refresh_from_db()
+        lead3.refresh_from_db()
+        archived_lead.refresh_from_db()
+        self.assertEqual(lead1.assigned_to, self.caller_a)  # untouched
+        self.assertEqual(lead2.assigned_to, self.caller_b)
+        self.assertEqual(lead3.assigned_to, self.manager_caller)
+        self.assertIsNone(archived_lead.assigned_to)  # archived skipped
+
+        # Redistribute all_active across caller_a & caller_b
+        res2 = assign_import_batch_leads(
+            batch_id=batch.pk,
+            actor=self.admin,
+            caller_ids=[self.caller_a.pk, self.caller_b.pk],
+            scope="all_active",
+        )
+        self.assertEqual(res2["targeted"], 3)
+        batch.refresh_from_db()
+        self.assertEqual(batch.distribution_mode, LeadImportBatch.DistributionMode.ROUND_ROBIN)
+        self.assertEqual(Lead.objects.filter(import_batch=batch, is_archived=False, assigned_to=self.caller_a).count(), 2)
+        self.assertEqual(Lead.objects.filter(import_batch=batch, is_archived=False, assigned_to=self.caller_b).count(), 1)
+
+        # Unassign all active leads in batch
+        res3 = assign_import_batch_leads(
+            batch_id=batch.pk,
+            actor=self.admin,
+            caller_ids=[],
+            scope="all_active",
+        )
+        self.assertEqual(res3["changed"], 3)
+        batch.refresh_from_db()
+        self.assertEqual(batch.distribution_mode, LeadImportBatch.DistributionMode.UNASSIGNED)
+        self.assertEqual(batch.assignment_summary, [])
+        self.assertEqual(Lead.objects.filter(import_batch=batch, assigned_to__isnull=False).count(), 0)

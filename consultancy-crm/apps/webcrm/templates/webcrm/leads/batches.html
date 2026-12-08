@@ -1,0 +1,176 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Import Batches — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Import Batches{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="mb-2">
+      <a href="{% url 'webcrm:lead-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>All leads</span>
+      </a>
+    </div>
+    <h1 class="crm-page-title">Lead import batches</h1>
+    <div class="crm-page-subtitle">
+      Every uploaded CSV or Excel sheet is tracked as a batch with caller distribution and live conversion progress
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:lead-import' %}" class="btn btn-primary">
+      {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
+      <span>Upload new batch</span>
+    </a>
+  </div>
+</div>
+
+<!-- Search & Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="{% url 'webcrm:lead-batch-list' %}" class="row align-items-end">
+      <div class="col-md-5">
+        <label for="batch-search" class="form-label">Search batches</label>
+        <input type="text" id="batch-search" name="search" class="form-control"
+               placeholder="Batch name or original filename" value="{{ filters.search }}">
+      </div>
+      <div class="col-md-4">
+        <label for="batch-mode" class="form-label">Assignment mode</label>
+        <select id="batch-mode" name="mode" class="form-select">
+          <option value="">All modes</option>
+          {% for code, label in distribution_modes %}
+            <option value="{{ code }}" {% if filters.mode == code %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3 d-flex gap-2">
+        <button type="submit" class="btn btn-primary btn-sm">
+          {% include "webcrm/partials/icon.html" with name="filter" size="14" %}
+          <span>Filter</span>
+        </button>
+        <a href="{% url 'webcrm:lead-batch-list' %}" class="btn btn-outline-secondary btn-sm">Clear</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Batch Directory Table -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">
+      <span>Uploaded batches</span>
+      <span class="crm-mono-tag">{{ page_obj.paginator.count }} total</span>
+    </div>
+    <div class="card-header-sub font-monospace">
+      Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+    </div>
+  </div>
+  <div class="card-body-flush">
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Batch</th>
+            <th>Mode</th>
+            <th class="text-end">Active / Created</th>
+            <th class="text-end">Unassigned</th>
+            <th class="text-end">Interested</th>
+            <th class="text-end">Converted</th>
+            <th>Callers</th>
+            <th>Uploaded (IST)</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for batch in page_obj.object_list %}
+            <tr>
+              <td>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <a href="{% url 'webcrm:lead-batch-detail' batch.id %}" class="fw-medium">{{ batch.name }}</a>
+                  <span class="crm-mono-tag">#{{ batch.id }}</span>
+                </div>
+                <div class="small text-muted">
+                  {% if batch.original_filename %}<span class="font-monospace">{{ batch.original_filename }}</span>{% endif %}
+                  {% if batch.uploaded_by %} &middot; by {{ batch.uploaded_by.username }}{% endif %}
+                </div>
+              </td>
+              <td>
+                {% if batch.distribution_mode == 'ROUND_ROBIN' %}
+                  <span class="badge bg-primary"><span class="badge-dot"></span>Split evenly</span>
+                {% elif batch.distribution_mode == 'SINGLE' %}
+                  <span class="badge bg-info"><span class="badge-dot"></span>Single caller</span>
+                {% else %}
+                  <span class="badge bg-secondary"><span class="badge-dot"></span>Unassigned</span>
+                {% endif %}
+              </td>
+              <td class="text-end font-monospace">{{ batch.live_total }} / {{ batch.created_count }}</td>
+              <td class="text-end font-monospace {% if batch.unassigned_count %}text-warning fw-medium{% else %}text-muted{% endif %}">{{ batch.unassigned_count }}</td>
+              <td class="text-end font-monospace text-primary">{{ batch.interested_count }}</td>
+              <td class="text-end font-monospace text-success fw-medium">{{ batch.converted_count }}</td>
+              <td>
+                {% if batch.assignment_summary %}
+                  <div class="d-flex flex-wrap gap-1">
+                    {% for entry in batch.assignment_summary|slice:":3" %}
+                      <span class="crm-batch-pill crm-batch-pill--sm">
+                        <span>{{ entry.username }}</span>
+                        <strong>{{ entry.assigned_count }}</strong>
+                      </span>
+                    {% endfor %}
+                    {% if batch.assignment_summary|length > 3 %}
+                      <span class="crm-mono-tag">+{{ batch.assignment_summary|length|add:"-3" }}</span>
+                    {% endif %}
+                  </div>
+                {% else %}
+                  <span class="small text-muted">Unassigned</span>
+                {% endif %}
+              </td>
+              <td class="font-monospace text-muted">{{ batch.created_at|date:"Y-m-d H:i" }}</td>
+              <td class="text-end">
+                <div class="d-inline-flex gap-1">
+                  <a href="{% url 'webcrm:lead-batch-detail' batch.id %}" class="btn btn-sm btn-outline-primary">Open</a>
+                  <a href="{% url 'webcrm:lead-list' %}?batch={{ batch.id }}" class="btn btn-sm btn-outline-secondary">Leads</a>
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="9">
+                {% include "webcrm/partials/empty_state.html" with icon="layers" title="No lead import batches yet" description="Upload a CSV or Excel sheet from Import Leads to create your first tracked lead batch." %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_obj.paginator.num_pages > 1 %}
+    <div class="crm-pagination-bar">
+      <span class="small text-muted tabular-nums">
+        Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} batches
+      </span>
+      <ul class="pagination">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;mode={{ filters.mode|urlencode }}">
+              {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
+              <span>Previous</span>
+            </a>
+          </li>
+        {% endif %}
+        <li class="page-item active">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;mode={{ filters.mode|urlencode }}">
+              <span>Next</span>
+              {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
+            </a>
+          </li>
+        {% endif %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

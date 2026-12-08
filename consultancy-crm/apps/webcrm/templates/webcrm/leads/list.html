@@ -13,6 +13,10 @@
   </div>
   {% if request.user.is_admin %}
     <div class="crm-page-actions">
+      <a href="{% url 'webcrm:lead-batch-list' %}" class="btn btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="layers" size="16" %}
+        <span>Import batches</span>
+      </a>
       <a href="{% url 'webcrm:lead-import' %}" class="btn btn-outline-secondary">
         {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
         <span>Import CSV / XLSX</span>
@@ -85,7 +89,20 @@
           <option value="all" {% if filters.archived == 'all' %}selected{% endif %}>All</option>
         </select>
       </div>
-      <div class="col-12 mt-2 d-flex justify-content-end gap-2">
+      {% if request.user.is_admin and import_batches %}
+        <div class="col-md-4 mt-2">
+          <label for="lead-batch" class="form-label">Import batch</label>
+          <select id="lead-batch" name="batch" class="form-select">
+            <option value="">All batches</option>
+            {% for batch in import_batches %}
+              <option value="{{ batch.id }}" {% if filters.batch == batch.id %}selected{% endif %}>
+                {{ batch.name }} ({{ batch.created_count }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endif %}
+      <div class="{% if request.user.is_admin and import_batches %}col-md-8{% else %}col-12{% endif %} mt-2 d-flex justify-content-end gap-2">
         <button type="submit" class="btn btn-primary btn-sm">
           {% include "webcrm/partials/icon.html" with name="filter" size="14" %}
           <span>Apply filters</span>

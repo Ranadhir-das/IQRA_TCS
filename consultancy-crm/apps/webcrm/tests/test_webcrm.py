@@ -1312,6 +1312,141 @@ class WebCRMLeadManagementTests(BaseWebCRMTestCase):
         )
         self.assertEqual(unrelated_resp.status_code, 302)
 
+    def test_webcrm_batch_import_with_multi_caller_assignment_and_batch_management(self):
+        """End-to-end Web CRM batch import, round-robin caller split, batch directory, detail, redistribution, and CSP check."""
+        from apps.leads.models import LeadImportBatch
+
+        csv_content = (
+            b"name,phone,course_interest\n"
+            b"Batch Student 1,9234500001,MBBS\n"
+            b"Batch Student 2,9234500002,B.Tech\n"
+            b"Batch Student 3,9234500003,MBA\n"
+            b"Batch Student 4,9234500004,BBA\n"
+            b"Batch Student 5,9234500005,BCA\n"
+        )
+        upload = SimpleUploadedFile("may_intake.csv", csv_content, content_type="text/csv")
+
+        # 1. Step 1 GET import page has zero inline scripts
+        import_get = self.client.get(reverse("webcrm:lead-import"))
+        self.assertEqual(import_get.status_code, 200)
+        self.assertNotIn("<script>", import_get.content.decode("utf-8"))
+
+        # 2. Step 1 POST preview with batch_name + 2 callers (emp1, emp2)
+        preview_resp = self.client.post(
+            reverse("webcrm:lead-import-preview"),
+            {
+                "batch_name": "May Intake Batch",
+                "file": upload,
+                "duplicate_policy": StagedLeadImport.DuplicatePolicy.SKIP,
+                "caller_ids": [str(self.emp1.pk), str(self.emp2.pk)],
+            },
+        )
+        self.assertEqual(preview_resp.status_code, 200)
+        self.assertContains(preview_resp, "May Intake Batch")
+        self.assertContains(preview_resp, "Batch Student 1")
+        self.assertNotIn("<script>", preview_resp.content.decode("utf-8"))
+        staged = preview_resp.context["staged"]
+        commit_token = preview_resp.context["commit_token"]
+        self.assertEqual(staged.batch_name, "May Intake Batch")
+        self.assertEqual(staged.selected_caller_ids, [self.emp1.pk, self.emp2.pk])
+        self.assertEqual(len(preview_resp.context["split_preview"]), 2)
+        self.assertEqual(preview_resp.context["split_preview"][0]["assigned_count"], 3)
+        self.assertEqual(preview_resp.context["split_preview"][1]["assigned_count"], 2)
+
+        # 3. Step 2 POST commit creates batch + assigns 5 leads evenly (3 to emp1, 2 to emp2)
+        commit_resp = self.client.post(
+            reverse("webcrm:lead-import-commit"),
+            {
+                "staged_import_id": staged.pk,
+                "commit_token": commit_token,
+                "batch_name": "May Intake Batch Final",
+                "caller_selection_submitted": "1",
+                "caller_ids": [str(self.emp1.pk), str(self.emp2.pk)],
+                "confirm_commit": "yes",
+            },
+        )
+        self.assertEqual(commit_resp.status_code, 200)
+        batch = LeadImportBatch.objects.get(name="May Intake Batch Final")
+        self.assertEqual(batch.original_filename, "may_intake.csv")
+        self.assertEqual(batch.distribution_mode, LeadImportBatch.DistributionMode.ROUND_ROBIN)
+        self.assertEqual(batch.created_count, 5)
+        self.assertEqual(Lead.objects.filter(import_batch=batch, assigned_to=self.emp1).count(), 3)
+        self.assertEqual(Lead.objects.filter(import_batch=batch, assigned_to=self.emp2).count(), 2)
+        self.assertEqual(LeadAssignmentHistory.objects.filter(lead__import_batch=batch).count(), 5)
+        self.assertContains(commit_resp, reverse("webcrm:lead-batch-detail", args=[batch.pk]))
+
+        # 4. Batch directory lists and filters the batch
+        batches_resp = self.client.get(
+            reverse("webcrm:lead-batch-list") + "?search=May+Intake&mode=ROUND_ROBIN"
+        )
+        self.assertEqual(batches_resp.status_code, 200)
+        self.assertContains(batches_resp, "May Intake Batch Final")
+        self.assertNotIn("<script>", batches_resp.content.decode("utf-8"))
+
+        # 5. Batch detail shows caller breakdown and filters
+        detail_resp = self.client.get(reverse("webcrm:lead-batch-detail", args=[batch.pk]))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, self.emp1.username)
+        self.assertContains(detail_resp, self.emp2.username)
+        self.assertNotIn("<script>", detail_resp.content.decode("utf-8"))
+
+        # 6. Redistribute all active leads in the batch to emp2 only
+        reassign_resp = self.client.post(
+            reverse("webcrm:lead-batch-assign", args=[batch.pk]),
+            {
+                "scope": "all_active",
+                "caller_ids": [str(self.emp2.pk)],
+                "reason": "Rebalance to emp2",
+            },
+        )
+        self.assertRedirects(reassign_resp, reverse("webcrm:lead-batch-detail", args=[batch.pk]))
+        batch.refresh_from_db()
+        self.assertEqual(batch.distribution_mode, LeadImportBatch.DistributionMode.SINGLE)
+        self.assertEqual(Lead.objects.filter(import_batch=batch, assigned_to=self.emp2).count(), 5)
+
+        # 7. All Leads filter by ?batch=<id> and Lead Detail shows batch badge
+        filtered_leads = self.client.get(reverse("webcrm:lead-list") + f"?batch={batch.pk}")
+        self.assertEqual(filtered_leads.status_code, 200)
+        self.assertEqual(filtered_leads.context["page_obj"].paginator.count, 5)
+        first_lead = Lead.objects.filter(import_batch=batch).first()
+        lead_detail = self.client.get(reverse("webcrm:lead-detail", args=[first_lead.pk]))
+        self.assertEqual(lead_detail.status_code, 200)
+        self.assertContains(lead_detail, "May Intake Batch Final")
+
+        # 8. Step 2 intentionally clearing all callers imports batch as unassigned
+        upload2 = SimpleUploadedFile(
+            "unassigned_batch.csv",
+            b"name,phone\nUnassigned Batch Student,9234500099\n",
+            content_type="text/csv",
+        )
+        prev2 = self.client.post(
+            reverse("webcrm:lead-import-preview"),
+            {
+                "file": upload2,
+                "duplicate_policy": StagedLeadImport.DuplicatePolicy.SKIP,
+                "caller_ids": [str(self.emp1.pk)],
+            },
+        )
+        staged2 = prev2.context["staged"]
+        tok2 = prev2.context["commit_token"]
+        commit2 = self.client.post(
+            reverse("webcrm:lead-import-commit"),
+            {
+                "staged_import_id": staged2.pk,
+                "commit_token": tok2,
+                "caller_selection_submitted": "1",
+                "confirm_commit": "yes",
+            },
+        )
+        self.assertEqual(commit2.status_code, 200)
+        unassigned_lead = Lead.objects.get(phone="9234500099")
+        self.assertIsNone(unassigned_lead.assigned_to)
+        self.assertIsNotNone(unassigned_lead.import_batch)
+        self.assertEqual(
+            unassigned_lead.import_batch.distribution_mode,
+            LeadImportBatch.DistributionMode.UNASSIGNED,
+        )
+
 
 class WebCRMEmployeeManagementTests(BaseWebCRMTestCase):
     """Step 6 & Step 12.3 — Employee CRUD, superuser isolation, deactivation, and password reset."""

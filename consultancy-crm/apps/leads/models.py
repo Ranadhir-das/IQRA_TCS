@@ -56,6 +56,13 @@ class Lead(models.Model):
     )
     internal_notes = models.TextField(blank=True)
     is_archived = models.BooleanField(default=False)
+    import_batch = models.ForeignKey(
+        "LeadImportBatch",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="leads",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -71,6 +78,7 @@ class Lead(models.Model):
         indexes = [
             models.Index(fields=["status", "created_at"], name="lead_status_created_idx"),
             models.Index(fields=["source", "created_at"], name="lead_source_created_idx"),
+            models.Index(fields=["import_batch", "created_at"], name="lead_import_batch_idx"),
             models.Index(
                 fields=["assigned_to", "is_archived", "created_at"],
                 name="lead_assignee_archive_idx",
@@ -189,6 +197,9 @@ class StagedLeadImport(models.Model):
         choices=DuplicatePolicy.choices,
         default=DuplicatePolicy.SKIP,
     )
+    batch_name = models.CharField(max_length=200, blank=True, default="")
+    original_filename = models.CharField(max_length=255, blank=True, default="")
+    selected_caller_ids = models.JSONField(default=list, blank=True)
     staged_rows = models.JSONField(default=list)
     preview_summary = models.JSONField(default=dict)
     preview_rows = models.JSONField(default=list)
@@ -208,3 +219,51 @@ class StagedLeadImport(models.Model):
 
     def __str__(self) -> str:
         return f"Staged lead import {self.pk} ({self.state})"
+
+
+class LeadImportBatch(models.Model):
+    """Persistent record of a committed CSV/XLSX lead upload batch and its caller distribution."""
+
+    class DistributionMode(models.TextChoices):
+        UNASSIGNED = "UNASSIGNED", "Unassigned"
+        SINGLE = "SINGLE", "Single caller"
+        ROUND_ROBIN = "ROUND_ROBIN", "Split evenly across callers"
+
+    name = models.CharField(max_length=200)
+    original_filename = models.CharField(max_length=255, blank=True, default="")
+    staged_import = models.OneToOneField(
+        StagedLeadImport,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="batch",
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="lead_import_batches",
+    )
+    duplicate_policy = models.CharField(
+        max_length=32,
+        choices=StagedLeadImport.DuplicatePolicy.choices,
+        default=StagedLeadImport.DuplicatePolicy.SKIP,
+    )
+    distribution_mode = models.CharField(
+        max_length=24,
+        choices=DistributionMode.choices,
+        default=DistributionMode.UNASSIGNED,
+    )
+    total_rows = models.PositiveIntegerField(default=0)
+    created_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    assignment_summary = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"Batch #{self.pk}: {self.name} ({self.created_count} leads)"

@@ -1,0 +1,347 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}{{ batch.name }} — Import Batch — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Import Batch Detail{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+      <a href="{% url 'webcrm:lead-batch-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>All batches</span>
+      </a>
+      <span class="crm-mono-tag">Batch #{{ batch.id }}</span>
+      {% if batch.distribution_mode == 'ROUND_ROBIN' %}
+        <span class="badge bg-primary"><span class="badge-dot"></span>Split evenly</span>
+      {% elif batch.distribution_mode == 'SINGLE' %}
+        <span class="badge bg-info"><span class="badge-dot"></span>Single caller</span>
+      {% else %}
+        <span class="badge bg-secondary"><span class="badge-dot"></span>Unassigned</span>
+      {% endif %}
+    </div>
+    <h1 class="crm-page-title mt-2">{{ batch.name }}</h1>
+    <div class="crm-page-subtitle">
+      {% if batch.original_filename %}<span class="font-monospace">{{ batch.original_filename }}</span> &middot; {% endif %}
+      Uploaded {{ batch.created_at|date:"Y-m-d H:i" }} IST{% if batch.uploaded_by %} by {{ batch.uploaded_by.username }}{% endif %}
+      &middot; {{ batch.created_count }} created, {{ batch.skipped_count }} skipped, {{ batch.failed_count }} failed
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:lead-list' %}?batch={{ batch.id }}" class="btn btn-outline-primary">
+      {% include "webcrm/partials/icon.html" with name="users" size="16" %}
+      <span>Filter in All Leads</span>
+    </a>
+    <a href="{% url 'webcrm:lead-import' %}" class="btn btn-primary">
+      {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
+      <span>Upload new batch</span>
+    </a>
+  </div>
+</div>
+
+<!-- Batch KPI Strip -->
+<div class="crm-batch-kpi-grid mb-4">
+  <div class="card metric-card">
+    <div class="metric-label">Active in batch</div>
+    <div class="metric-value">{{ batch.live_total }}</div>
+  </div>
+  <div class="card metric-card">
+    <div class="metric-label">Unassigned</div>
+    <div class="metric-value {% if batch.unassigned_count %}text-warning{% endif %}">{{ batch.unassigned_count }}</div>
+  </div>
+  <div class="card metric-card">
+    <div class="metric-label">New</div>
+    <div class="metric-value">{{ batch.new_count }}</div>
+  </div>
+  <div class="card metric-card">
+    <div class="metric-label">Contacted</div>
+    <div class="metric-value text-info">{{ batch.contacted_count }}</div>
+  </div>
+  <div class="card metric-card">
+    <div class="metric-label">Interested</div>
+    <div class="metric-value text-primary">{{ batch.interested_count }}</div>
+  </div>
+  <div class="card metric-card">
+    <div class="metric-label">Converted</div>
+    <div class="metric-value text-success">{{ batch.converted_count }}</div>
+  </div>
+</div>
+
+<div class="row mb-4">
+  <!-- Per-Caller Progress Table -->
+  <div class="col-lg-6 mb-4 mb-lg-0">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div>
+          <div class="card-header-title">Per-caller breakdown</div>
+          <div class="card-header-sub">Live status distribution across assigned callers in this batch</div>
+        </div>
+        <span class="crm-mono-tag">{{ caller_breakdown|length }} caller(s)</span>
+      </div>
+      <div class="card-body-flush">
+        <div class="table-responsive">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Caller</th>
+                <th class="text-end">Total</th>
+                <th class="text-end">New</th>
+                <th class="text-end">Contacted</th>
+                <th class="text-end">Interested</th>
+                <th class="text-end">Converted</th>
+                <th class="text-end">Filter</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in caller_breakdown %}
+                <tr>
+                  <td>
+                    <div class="fw-medium">{{ row.full_name }}</div>
+                    <div class="small text-muted">
+                      @{{ row.assigned_to__username }}
+                      {% if row.assigned_to__role == 'MANAGER' %}<span class="badge bg-info">Manager</span>{% endif %}
+                    </div>
+                  </td>
+                  <td class="text-end font-monospace fw-medium">{{ row.total }}</td>
+                  <td class="text-end font-monospace">{{ row.new_count }}</td>
+                  <td class="text-end font-monospace text-info">{{ row.contacted_count }}</td>
+                  <td class="text-end font-monospace text-primary">{{ row.interested_count }}</td>
+                  <td class="text-end font-monospace text-success fw-medium">{{ row.converted_count }}</td>
+                  <td class="text-end">
+                    <a href="?caller={{ row.assigned_to_id }}" class="btn btn-sm btn-outline-secondary">Leads</a>
+                  </td>
+                </tr>
+              {% empty %}
+                <tr>
+                  <td colspan="7">
+                    {% include "webcrm/partials/empty_state.html" with icon="users" title="No callers assigned to this batch yet" description="Use the distribution panel on the right to assign this batch to one or more callers." %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Distribute / Reassign Batch Panel -->
+  <div class="col-lg-6">
+    <div class="card" style="height: 100%;">
+      <div class="card-header">
+        <div>
+          <div class="card-header-title">Distribute or reassign batch</div>
+          <div class="card-header-sub">Split leads evenly across selected callers with full audit history</div>
+        </div>
+      </div>
+      <div class="card-body">
+        <form method="post" action="{% url 'webcrm:lead-batch-assign' batch.id %}">
+          {% csrf_token %}
+          <div class="row mb-3">
+            <div class="col-md-6">
+              <label for="batch-assign-scope" class="form-label">Target scope</label>
+              <select id="batch-assign-scope" name="scope" class="form-select" data-batch-scope-select>
+                <option value="unassigned" {% if batch.unassigned_count %}selected{% endif %}>
+                  Unassigned leads only ({{ batch.unassigned_count }})
+                </option>
+                <option value="all_active" {% if not batch.unassigned_count %}selected{% endif %}>
+                  All active leads in batch ({{ batch.live_total }})
+                </option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label for="batch-assign-reason" class="form-label">Audit reason <span class="text-muted">(optional)</span></label>
+              <input type="text" id="batch-assign-reason" name="reason" class="form-control"
+                     placeholder="e.g. Morning queue split">
+            </div>
+          </div>
+
+          <div class="crm-caller-picker mb-3"
+               data-caller-picker
+               data-total-leads="{% if batch.unassigned_count %}{{ batch.unassigned_count }}{% else %}{{ batch.live_total }}{% endif %}"
+               data-unassigned-leads="{{ batch.unassigned_count }}"
+               data-all-leads="{{ batch.live_total }}">
+            <div class="crm-caller-picker-toolbar">
+              <div>
+                <div class="fw-medium">Select caller(s)</div>
+                <div class="small text-muted" data-caller-picker-summary>
+                  Pick 1+ callers to distribute evenly, or leave empty to unassign all leads in scope.
+                </div>
+              </div>
+              {% if active_callers %}
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <span class="crm-mono-tag" data-caller-selected-count>0 selected</span>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" data-caller-action="select-all">Select all</button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" data-caller-action="clear">Clear</button>
+                </div>
+              {% endif %}
+            </div>
+
+            <div class="crm-caller-split-strip" data-caller-split-chips>
+              <span class="badge bg-secondary">Select caller(s) to preview split</span>
+            </div>
+
+            {% if active_callers %}
+              <div class="crm-caller-picker-grid crm-caller-picker-grid--compact">
+                {% for caller in active_callers %}
+                  <label class="crm-caller-pick-card">
+                    <input type="checkbox"
+                           name="caller_ids"
+                           value="{{ caller.id }}"
+                           class="form-check-input crm-caller-pick-input"
+                           data-caller-name="{{ caller.get_full_name|default:caller.username }}"
+                           data-caller-username="{{ caller.username }}">
+                    <div class="crm-caller-pick-body">
+                      <div class="d-flex align-items-center justify-content-between gap-2">
+                        <span class="crm-caller-pick-name">{{ caller.get_full_name|default:caller.username }}</span>
+                        <span class="crm-mono-tag">{{ caller.active_lead_count }} active</span>
+                      </div>
+                      <div class="crm-caller-pick-meta">
+                        <span>@{{ caller.username }}</span>
+                        {% if caller.is_manager %}<span class="badge bg-info">Manager</span>{% endif %}
+                      </div>
+                    </div>
+                  </label>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+
+          <button type="submit" class="btn btn-primary"
+                  data-confirm="Apply this caller distribution to leads in batch '{{ batch.name }}'?">
+            {% include "webcrm/partials/icon.html" with name="user-check" size="15" %}
+            <span>Apply batch distribution</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Leads in this Batch -->
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-header-title">
+        <span>Leads in this batch</span>
+        <span class="crm-mono-tag">{{ page_obj.paginator.count }} matching</span>
+      </div>
+    </div>
+    <form method="get" action="{% url 'webcrm:lead-batch-detail' batch.id %}" class="d-flex flex-wrap align-items-center gap-2">
+      <select name="status" class="form-select" style="width: auto; min-width: 150px;" aria-label="Filter by status">
+        <option value="">All statuses</option>
+        {% for code, label in lead_statuses %}
+          <option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <select name="caller" class="form-select" style="width: auto; min-width: 180px;" aria-label="Filter by caller">
+        <option value="">All callers</option>
+        <option value="unassigned" {% if filters.caller == 'unassigned' %}selected{% endif %}>Unassigned only</option>
+        {% for row in caller_breakdown %}
+          <option value="{{ row.assigned_to_id }}" {% if filters.caller == row.assigned_to_id|stringformat:'s' %}selected{% endif %}>
+            {{ row.full_name }} ({{ row.total }})
+          </option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-sm btn-primary">Filter</button>
+      {% if filters.status or filters.caller %}
+        <a href="{% url 'webcrm:lead-batch-detail' batch.id %}" class="btn btn-sm btn-outline-secondary">Reset</a>
+      {% endif %}
+    </form>
+  </div>
+
+  <div class="card-body-flush">
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Student</th>
+            <th>Phone</th>
+            <th>Course interest</th>
+            <th>Status</th>
+            <th>Assigned caller</th>
+            <th>Created (IST)</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for lead in page_obj.object_list %}
+            <tr>
+              <td>
+                <a href="{% url 'webcrm:lead-detail' lead.id %}" class="fw-medium">{{ lead.name }}</a>
+                {% if lead.email %}<div class="small text-muted">{{ lead.email }}</div>{% endif %}
+              </td>
+              <td class="font-monospace">{{ lead.phone }}</td>
+              <td class="text-secondary">{{ lead.course_interest|default:"—" }}</td>
+              <td>
+                {% if lead.status == 'CONVERTED' %}
+                  <span class="badge bg-success"><span class="badge-dot"></span>{{ lead.get_status_display }}</span>
+                {% elif lead.status == 'INTERESTED' %}
+                  <span class="badge bg-primary"><span class="badge-dot"></span>{{ lead.get_status_display }}</span>
+                {% elif lead.status == 'NOT_INTERESTED' %}
+                  <span class="badge bg-danger"><span class="badge-dot"></span>{{ lead.get_status_display }}</span>
+                {% elif lead.status == 'CONTACTED' %}
+                  <span class="badge bg-info"><span class="badge-dot"></span>{{ lead.get_status_display }}</span>
+                {% else %}
+                  <span class="badge bg-secondary"><span class="badge-dot"></span>{{ lead.get_status_display }}</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if lead.assigned_to %}
+                  {% if lead.assigned_to.is_manager %}
+                    <a href="{% url 'webcrm:manager-detail' lead.assigned_to.id %}" class="fw-medium">{{ lead.assigned_to.username }}</a>
+                    <span class="badge bg-info">Manager</span>
+                  {% else %}
+                    <a href="{% url 'webcrm:employee-detail' lead.assigned_to.id %}" class="fw-medium">{{ lead.assigned_to.username }}</a>
+                  {% endif %}
+                {% else %}
+                  <span class="text-muted">Unassigned</span>
+                {% endif %}
+              </td>
+              <td class="font-monospace text-muted">{{ lead.created_at|date:"Y-m-d H:i" }}</td>
+              <td class="text-end">
+                <a href="{% url 'webcrm:lead-detail' lead.id %}" class="btn btn-sm btn-outline-secondary">View</a>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="7">
+                {% include "webcrm/partials/empty_state.html" with icon="users" title="No leads match these batch filters" description="Try resetting the status or caller filter to see all leads in this batch." %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_obj.paginator.num_pages > 1 %}
+    <div class="crm-pagination-bar">
+      <span class="small text-muted tabular-nums">
+        Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} leads
+      </span>
+      <ul class="pagination">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;status={{ filters.status|urlencode }}&amp;caller={{ filters.caller|urlencode }}">
+              {% include "webcrm/partials/icon.html" with name="chevron-left" size="14" %}
+              <span>Previous</span>
+            </a>
+          </li>
+        {% endif %}
+        <li class="page-item active">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;status={{ filters.status|urlencode }}&amp;caller={{ filters.caller|urlencode }}">
+              <span>Next</span>
+              {% include "webcrm/partials/icon.html" with name="chevron-right" size="14" %}
+            </a>
+          </li>
+        {% endif %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

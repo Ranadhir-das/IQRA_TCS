@@ -6,15 +6,19 @@
 {% block content %}
 <div class="crm-page-header">
   <div>
-    <div class="mb-2">
+    <div class="mb-2 d-flex align-items-center gap-2 flex-wrap">
       <a href="{% url 'webcrm:lead-list' %}" class="btn btn-sm btn-outline-secondary">
         {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
         <span>All leads</span>
       </a>
+      <a href="{% url 'webcrm:lead-batch-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="layers" size="14" %}
+        <span>Import batches</span>
+      </a>
     </div>
-    <h1 class="crm-page-title">Staged lead import</h1>
+    <h1 class="crm-page-title">Batch lead import &amp; caller assignment</h1>
     <div class="crm-page-subtitle">
-      Upload a CSV or XLSX spreadsheet to validate rows and preview duplicate handling before committing to the database
+      Upload a CSV or Excel file as a named batch, review validated rows, and assign or evenly split leads across selected callers
     </div>
   </div>
   <div class="crm-page-actions">
@@ -25,12 +29,12 @@
   </div>
 </div>
 
-<!-- Step 1: Upload & Preview Form -->
+<!-- Step 1: Upload, Name Batch & Pick Callers -->
 <div class="card mb-4">
   <div class="card-header">
     <div>
-      <div class="card-header-title">Step 1: Upload spreadsheet for staged validation</div>
-      <div class="card-header-sub">No database leads are created during the preview step</div>
+      <div class="card-header-title">Step 1: Upload spreadsheet &amp; choose target callers</div>
+      <div class="card-header-sub">Each upload becomes a tracked batch. No database leads are created until you confirm Step 2.</div>
     </div>
     <span class="crm-mono-tag">.csv &middot; .xlsx</span>
   </div>
@@ -55,35 +59,101 @@
 
     <form method="post" action="{% url 'webcrm:lead-import-preview' %}" enctype="multipart/form-data">
       {% csrf_token %}
-      <div class="row align-items-end">
+      <div class="row align-items-end mb-4">
+        <div class="col-md-4">
+          <label for="id_batch_name" class="form-label">Batch name <span class="text-muted">(optional)</span></label>
+          {{ form.batch_name }}
+          {% if form.batch_name.errors %}
+            <div class="text-danger small mt-1">{{ form.batch_name.errors|join:", " }}</div>
+          {% endif %}
+          <div class="form-hint">Auto-filled from the uploaded filename if left blank.</div>
+        </div>
         <div class="col-md-5">
           <label for="id_file" class="form-label">Spreadsheet file (.csv or .xlsx)</label>
           {{ form.file }}
           {% if form.file.errors %}
             <div class="text-danger small mt-1">{{ form.file.errors|join:", " }}</div>
           {% endif %}
+          <div class="form-hint">Columns: <code>name</code> &amp; <code>phone</code> required; extra profile columns supported.</div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
           <label for="id_duplicate_policy" class="form-label">Duplicate phone policy</label>
           {{ form.duplicate_policy }}
           {% if form.duplicate_policy.errors %}
             <div class="text-danger small mt-1">{{ form.duplicate_policy.errors|join:", " }}</div>
           {% endif %}
-        </div>
-        <div class="col-md-3">
-          <button type="submit" class="btn btn-primary" style="width: 100%;">
-            {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
-            <span>Preview &amp; stage import</span>
-          </button>
+          <div class="form-hint">Matches normalized phone numbers.</div>
         </div>
       </div>
-      <div class="form-hint mt-3">
-        Supported column headers: <code>name</code> (required), <code>phone</code> (required),
-        <code>alternate_phone</code>, <code>email</code>, <code>father_name</code> (Father's Name),
-        <code>mother_name</code> (Mother's Name), <code>gender</code>, <code>school</code>,
-        <code>stream_12th</code> (Stream in 12th), <code>subjects_12th</code> (Subjects in 12th),
-        <code>course_interest</code>, <code>address</code>
-        <span class="text-muted">(also accepts optional <code>enquiry_details</code>, <code>internal_notes</code>)</span>.
+
+      <!-- Caller Picker -->
+      <div class="crm-caller-picker mb-4" data-caller-picker>
+        <div class="crm-caller-picker-toolbar">
+          <div>
+            <div class="fw-medium">Assign leads to caller(s) on import <span class="text-muted fw-normal">(optional)</span></div>
+            <div class="small text-muted" data-caller-picker-summary>
+              {% if selected_caller_ids %}
+                {{ selected_caller_ids|length }} caller(s) selected — leads will be distributed evenly upon commit.
+              {% else %}
+                Leave unchecked to import as Unassigned, pick 1 caller for all leads, or pick multiple callers to split evenly.
+              {% endif %}
+            </div>
+          </div>
+          {% if active_callers %}
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <span class="crm-mono-tag" data-caller-selected-count>{{ selected_caller_ids|length }} selected</span>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-caller-action="select-all">Select all</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-caller-action="clear">Clear</button>
+            </div>
+          {% endif %}
+        </div>
+
+        {% if active_callers %}
+          <div class="crm-caller-picker-grid">
+            {% for caller in active_callers %}
+              <label class="crm-caller-pick-card {% if caller.id in selected_caller_ids %}is-selected{% endif %}">
+                <input type="checkbox"
+                       name="caller_ids"
+                       value="{{ caller.id }}"
+                       class="form-check-input crm-caller-pick-input"
+                       data-caller-name="{{ caller.get_full_name|default:caller.username }}"
+                       data-caller-username="{{ caller.username }}"
+                       {% if caller.id in selected_caller_ids %}checked{% endif %}>
+                <div class="crm-caller-pick-body">
+                  <div class="d-flex align-items-center justify-content-between gap-2">
+                    <span class="crm-caller-pick-name">{{ caller.get_full_name|default:caller.username }}</span>
+                    <span class="crm-mono-tag">{{ caller.active_lead_count }} active</span>
+                  </div>
+                  <div class="crm-caller-pick-meta">
+                    <span>@{{ caller.username }}</span>
+                    {% if caller.designation %}
+                      <span>&middot; {{ caller.designation }}</span>
+                    {% endif %}
+                    {% if caller.is_manager %}
+                      <span class="badge bg-info">Manager</span>
+                    {% endif %}
+                  </div>
+                </div>
+              </label>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="small text-muted p-3">
+            No active callers found. Imported leads will remain unassigned until callers are added.
+          </div>
+        {% endif %}
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div class="form-hint" style="margin-top: 0;">
+          Supported headers: <code>name</code>, <code>phone</code>, <code>alternate_phone</code>, <code>email</code>,
+          <code>father_name</code>, <code>mother_name</code>, <code>gender</code>, <code>school</code>,
+          <code>stream_12th</code>, <code>subjects_12th</code>, <code>course_interest</code>, <code>address</code>.
+        </div>
+        <button type="submit" class="btn btn-primary">
+          {% include "webcrm/partials/icon.html" with name="upload" size="16" %}
+          <span>Preview &amp; stage batch</span>
+        </button>
       </div>
     </form>
   </div>
@@ -94,8 +164,13 @@
   <div class="card mb-4">
     <div class="card-header">
       <div>
-        <div class="card-header-title">Step 2: Review staged import #{{ staged.id }}</div>
-        <div class="card-header-sub">Duplicate policy: {{ staged.duplicate_policy|upper }}</div>
+        <div class="card-header-title">
+          Step 2: Review staged batch #{{ staged.id }} — {{ staged.batch_name }}
+        </div>
+        <div class="card-header-sub">
+          {% if staged.original_filename %}File: {{ staged.original_filename }} &middot; {% endif %}
+          Duplicate policy: {{ staged.duplicate_policy|upper }}
+        </div>
       </div>
       <span class="badge bg-info font-monospace">Expires {{ staged.expires_at|date:"Y-m-d H:i:s" }} IST</span>
     </div>
@@ -109,8 +184,8 @@
         </div>
         <div class="col-md-3">
           <div class="card metric-card">
-            <div class="metric-label">Importable rows</div>
-            <div class="metric-value text-success">{{ summary.valid }}</div>
+            <div class="metric-label">Ready to import</div>
+            <div class="metric-value text-success">{{ summary.importable }}</div>
           </div>
         </div>
         <div class="col-md-3">
@@ -127,31 +202,127 @@
         </div>
       </div>
 
-      <!-- Explicit Commit / Cancel Controls -->
-      <div class="crm-bulk-toolbar mb-4">
-        <form method="post" action="{% url 'webcrm:lead-import-commit' %}" class="d-flex flex-wrap align-items-center gap-3">
+      <!-- Commit Batch & Caller Split Confirmation Form -->
+      <div class="crm-batch-commit-panel mb-4">
+        <form method="post" action="{% url 'webcrm:lead-import-commit' %}">
           {% csrf_token %}
           <input type="hidden" name="staged_import_id" value="{{ staged.id }}">
           <input type="hidden" name="commit_token" value="{{ commit_token }}">
-          <div class="form-check">
-            <input type="checkbox" id="id_confirm_commit" name="confirm_commit" value="yes" class="form-check-input" required>
-            <label for="id_confirm_commit" class="fw-medium">
-              I have reviewed the staged preview and confirm committing valid rows to the CRM database
-            </label>
+          <input type="hidden" name="caller_selection_submitted" value="1">
+
+          <div class="row align-items-end mb-3">
+            <div class="col-md-6">
+              <label for="id_commit_batch_name" class="form-label">Batch name</label>
+              <input type="text"
+                     id="id_commit_batch_name"
+                     name="batch_name"
+                     maxlength="200"
+                     value="{{ staged.batch_name }}"
+                     class="form-control"
+                     placeholder="e.g. April NEET Leads">
+            </div>
+            <div class="col-md-6">
+              <div class="small text-muted">
+                You can adjust the batch name or target callers below before committing. Selected callers receive leads evenly in round-robin order.
+              </div>
+            </div>
           </div>
-          <button type="submit" class="btn btn-success btn-sm">
-            {% include "webcrm/partials/icon.html" with name="check-circle-2" size="14" %}
-            <span>Commit staged import</span>
-          </button>
+
+          <div class="crm-caller-picker mb-3"
+               data-caller-picker
+               data-total-leads="{{ summary.importable }}">
+            <div class="crm-caller-picker-toolbar">
+              <div>
+                <div class="fw-medium">Caller assignment plan for {{ summary.importable }} importable lead(s)</div>
+                <div class="small text-muted" data-caller-picker-summary>
+                  {% if split_preview|length == 1 %}
+                    All {{ summary.importable }} lead(s) will be assigned to {{ split_preview.0.full_name }} (@{{ split_preview.0.username }}).
+                  {% elif split_preview|length > 1 %}
+                    {{ summary.importable }} lead(s) will be split evenly across {{ split_preview|length }} callers.
+                  {% else %}
+                    No callers selected — imported leads will stay unassigned in this batch.
+                  {% endif %}
+                </div>
+              </div>
+              {% if active_callers %}
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <span class="crm-mono-tag" data-caller-selected-count>{{ selected_caller_ids|length }} selected</span>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" data-caller-action="select-all">Select all</button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" data-caller-action="clear">Clear</button>
+                </div>
+              {% endif %}
+            </div>
+
+            <div class="crm-caller-split-strip" data-caller-split-chips>
+              {% if split_preview %}
+                {% for item in split_preview %}
+                  <span class="crm-batch-pill">
+                    <span>{{ item.full_name }}</span>
+                    <strong>{{ item.assigned_count }}</strong>
+                  </span>
+                {% endfor %}
+              {% else %}
+                <span class="badge bg-secondary">Unassigned batch</span>
+              {% endif %}
+            </div>
+
+            {% if active_callers %}
+              <div class="crm-caller-picker-grid">
+                {% for caller in active_callers %}
+                  <label class="crm-caller-pick-card {% if caller.id in selected_caller_ids %}is-selected{% endif %}">
+                    <input type="checkbox"
+                           name="caller_ids"
+                           value="{{ caller.id }}"
+                           class="form-check-input crm-caller-pick-input"
+                           data-caller-name="{{ caller.get_full_name|default:caller.username }}"
+                           data-caller-username="{{ caller.username }}"
+                           {% if caller.id in selected_caller_ids %}checked{% endif %}>
+                    <div class="crm-caller-pick-body">
+                      <div class="d-flex align-items-center justify-content-between gap-2">
+                        <span class="crm-caller-pick-name">{{ caller.get_full_name|default:caller.username }}</span>
+                        <span class="crm-mono-tag">{{ caller.active_lead_count }} active</span>
+                      </div>
+                      <div class="crm-caller-pick-meta">
+                        <span>@{{ caller.username }}</span>
+                        {% if caller.designation %}
+                          <span>&middot; {{ caller.designation }}</span>
+                        {% endif %}
+                        {% if caller.is_manager %}
+                          <span class="badge bg-info">Manager</span>
+                        {% endif %}
+                      </div>
+                    </div>
+                  </label>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 pt-2">
+            <div class="form-check">
+              <input type="checkbox" id="id_confirm_commit" name="confirm_commit" value="yes" class="form-check-input" required>
+              <label for="id_confirm_commit" class="fw-medium">
+                I have reviewed the staged preview and confirm creating this batch in the CRM
+              </label>
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <button type="submit" class="btn btn-success">
+                {% include "webcrm/partials/icon.html" with name="check-circle-2" size="15" %}
+                <span>Commit batch &amp; assign leads</span>
+              </button>
+            </div>
+          </div>
         </form>
 
-        <form method="post" action="{% url 'webcrm:lead-import-cancel' staged.id %}">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-outline-danger btn-sm"
-                  data-confirm="Cancel and discard this staged import?">
-            <span>Cancel staged import</span>
-          </button>
-        </form>
+        <div class="mt-3 pt-3" style="border-top: 1px solid var(--crm-border);">
+          <form method="post" action="{% url 'webcrm:lead-import-cancel' staged.id %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline-danger btn-sm"
+                    data-confirm="Cancel and discard this staged import?">
+              <span>Cancel staged import</span>
+            </button>
+          </form>
+        </div>
       </div>
 
       <!-- Row-by-row Preview Table -->
@@ -163,8 +334,10 @@
         <table class="table">
           <thead>
             <tr>
-              <th style="width: 90px;">Row #</th>
-              <th style="width: 180px;">Outcome</th>
+              <th style="width: 80px;">Row #</th>
+              <th>Student</th>
+              <th>Phone</th>
+              <th style="width: 170px;">Outcome</th>
               <th>Validation &amp; duplicate details</th>
             </tr>
           </thead>
@@ -172,6 +345,8 @@
             {% for row in preview_rows %}
               <tr>
                 <td class="font-monospace">{{ row.row_number }}</td>
+                <td class="fw-medium">{{ row.student_name|default:"—" }}</td>
+                <td class="font-monospace text-secondary">{{ row.student_phone|default:"—" }}</td>
                 <td>
                   {% if row.outcome == 'importable' %}
                     <span class="badge bg-success"><span class="badge-dot"></span>Importable</span>
@@ -189,7 +364,7 @@
                   {% elif row.outcome == 'duplicate_allowed' %}
                     <span class="text-warning">Duplicate phone number — permitted by policy</span>
                   {% else %}
-                    <span class="text-success">Ready to import</span>
+                    <span class="text-success">Ready to import{% if row.course_interest %} &middot; {{ row.course_interest }}{% endif %}</span>
                   {% endif %}
                 </td>
               </tr>
@@ -203,9 +378,17 @@
 
 <!-- Step 3: Commit Summary Result -->
 {% if commit_result %}
-  <div class="card">
+  <div class="card mb-4">
     <div class="card-header">
-      <div class="card-header-title">Import commit result (staged #{{ commit_result.staged_import_id }})</div>
+      <div>
+        <div class="card-header-title">
+          Batch committed: {{ commit_result.batch_name|default:"Imported batch" }}
+          <span class="crm-mono-tag">staged #{{ commit_result.staged_import_id }}</span>
+        </div>
+        {% if commit_result.original_filename %}
+          <div class="card-header-sub">Source file: {{ commit_result.original_filename }}</div>
+        {% endif %}
+      </div>
       <span class="badge bg-success"><span class="badge-dot"></span>Committed</span>
     </div>
     <div class="card-body">
@@ -227,7 +410,115 @@
           <div class="metric-value text-danger">{{ commit_result.failed }}</div>
         </div>
       </div>
-      <a href="{% url 'webcrm:lead-list' %}" class="btn btn-primary btn-sm">View imported leads</a>
+
+      {% if commit_result.assignment_summary %}
+        <div class="mb-3">
+          <div class="small text-muted mb-2">Caller assignment breakdown</div>
+          <div class="d-flex flex-wrap gap-2">
+            {% for item in commit_result.assignment_summary %}
+              <span class="crm-batch-pill">
+                <span>{{ item.full_name }} (@{{ item.username }})</span>
+                <strong>{{ item.assigned_count }}</strong>
+              </span>
+            {% endfor %}
+          </div>
+        </div>
+      {% else %}
+        <div class="small text-muted mb-3">
+          Leads in this batch are currently unassigned. Open the batch to distribute them to callers at any time.
+        </div>
+      {% endif %}
+
+      <div class="d-flex flex-wrap gap-2">
+        {% if commit_result.batch_id %}
+          <a href="{% url 'webcrm:lead-batch-detail' commit_result.batch_id %}" class="btn btn-primary btn-sm">
+            {% include "webcrm/partials/icon.html" with name="layers" size="14" %}
+            <span>Open batch #{{ commit_result.batch_id }}</span>
+          </a>
+          <a href="{% url 'webcrm:lead-list' %}?batch={{ commit_result.batch_id }}" class="btn btn-outline-primary btn-sm">
+            <span>View leads in this batch</span>
+          </a>
+        {% else %}
+          <a href="{% url 'webcrm:lead-list' %}" class="btn btn-primary btn-sm">View imported leads</a>
+        {% endif %}
+        <a href="{% url 'webcrm:lead-batch-list' %}" class="btn btn-outline-secondary btn-sm">All import batches</a>
+      </div>
+    </div>
+  </div>
+{% endif %}
+
+<!-- Recent Upload Batches -->
+{% if recent_batches %}
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <div class="card-header-title">Recent upload batches</div>
+        <div class="card-header-sub">Click any batch to monitor progress or redistribute leads across callers</div>
+      </div>
+      <a href="{% url 'webcrm:lead-batch-list' %}" class="btn btn-sm btn-outline-secondary">View all batches</a>
+    </div>
+    <div class="card-body-flush">
+      <div class="table-responsive">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Batch</th>
+              <th>Assignment mode</th>
+              <th class="text-end">Active / Imported</th>
+              <th class="text-end">Unassigned</th>
+              <th class="text-end">Converted</th>
+              <th>Assigned callers</th>
+              <th>Uploaded (IST)</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for batch in recent_batches %}
+              <tr>
+                <td>
+                  <a href="{% url 'webcrm:lead-batch-detail' batch.id %}" class="fw-medium">{{ batch.name }}</a>
+                  {% if batch.original_filename %}
+                    <div class="small text-muted font-monospace">{{ batch.original_filename }}</div>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if batch.distribution_mode == 'ROUND_ROBIN' %}
+                    <span class="badge bg-primary"><span class="badge-dot"></span>Split evenly</span>
+                  {% elif batch.distribution_mode == 'SINGLE' %}
+                    <span class="badge bg-info"><span class="badge-dot"></span>Single caller</span>
+                  {% else %}
+                    <span class="badge bg-secondary"><span class="badge-dot"></span>Unassigned</span>
+                  {% endif %}
+                </td>
+                <td class="text-end font-monospace">{{ batch.live_total }} / {{ batch.created_count }}</td>
+                <td class="text-end font-monospace {% if batch.unassigned_count %}text-warning fw-medium{% else %}text-muted{% endif %}">{{ batch.unassigned_count }}</td>
+                <td class="text-end font-monospace text-success">{{ batch.converted_count }}</td>
+                <td>
+                  {% if batch.assignment_summary %}
+                    <div class="d-flex flex-wrap gap-1">
+                      {% for entry in batch.assignment_summary|slice:":3" %}
+                        <span class="crm-batch-pill crm-batch-pill--sm">
+                          <span>{{ entry.username }}</span>
+                          <strong>{{ entry.assigned_count }}</strong>
+                        </span>
+                      {% endfor %}
+                      {% if batch.assignment_summary|length > 3 %}
+                        <span class="crm-mono-tag">+{{ batch.assignment_summary|length|add:"-3" }} more</span>
+                      {% endif %}
+                    </div>
+                  {% else %}
+                    <span class="small text-muted">—</span>
+                  {% endif %}
+                </td>
+                <td class="font-monospace text-muted">{{ batch.created_at|date:"Y-m-d H:i" }}</td>
+                <td class="text-end">
+                  <a href="{% url 'webcrm:lead-batch-detail' batch.id %}" class="btn btn-sm btn-outline-primary">Open</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 {% endif %}

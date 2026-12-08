@@ -902,3 +902,27 @@ class ManagerRoleSecurityTestCase(TestCase):
             web_client.get(reverse("webcrm:admission-detail", args=[self.adm2.id])).status_code,
             404,
         )
+
+    def test_manager_blocked_from_lead_import_batches(self):
+        from apps.leads.models import LeadImportBatch
+
+        batch = LeadImportBatch.objects.create(
+            name="Admin Only Batch",
+            original_filename="admin_batch.csv",
+            uploaded_by=self.admin,
+            total_rows=1,
+            created_count=1,
+        )
+        web_client = self._login_web(self.manager_a.username)
+        self.assertEqual(web_client.get(reverse("webcrm:lead-batch-list")).status_code, 403)
+        self.assertEqual(
+            web_client.get(reverse("webcrm:lead-batch-detail", args=[batch.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            web_client.post(
+                reverse("webcrm:lead-batch-assign", args=[batch.pk]),
+                {"scope": "unassigned", "caller_ids": [str(self.caller1.pk)]},
+            ).status_code,
+            403,
+        )

@@ -35,7 +35,9 @@ from apps.leads.import_services import (
     cancel_staged_import,
     cleanup_expired_imports,
     commit_staged_import,
+    compute_caller_split_preview,
     create_staged_import,
+    resolve_and_validate_callers,
 )
 from apps.leads.imports import ImportFileError, preview_upload
 
@@ -48,6 +50,7 @@ class LeadListCreateView(generics.ListCreateAPIView):
             "search",
             "status",
             "source",
+            "import_batch",
             "assigned_to",
             "unassigned",
             "archived",
@@ -57,7 +60,7 @@ class LeadListCreateView(generics.ListCreateAPIView):
         }
     )
     filter_params = frozenset(
-        {"search", "status", "source", "assigned_to", "unassigned", "archived"}
+        {"search", "status", "source", "import_batch", "assigned_to", "unassigned", "archived"}
     )
 
     def get_permissions(self):
@@ -108,6 +111,8 @@ class LeadListCreateView(generics.ListCreateAPIView):
 
             if "assigned_to" in filters:
                 queryset = queryset.filter(assigned_to_id=filters["assigned_to"])
+            if "import_batch" in filters:
+                queryset = queryset.filter(import_batch_id=filters["import_batch"])
             if "unassigned" in filters:
                 queryset = queryset.filter(
                     assigned_to__isnull=filters["unassigned"]
@@ -138,7 +143,7 @@ class LeadListCreateView(generics.ListCreateAPIView):
                 | Q(address__icontains=search_term)
             )
 
-        return queryset.select_related("assigned_to", "created_by").order_by(
+        return queryset.select_related("assigned_to", "created_by", "import_batch").order_by(
             "-created_at",
             "-id",
         )
@@ -165,7 +170,7 @@ class LeadDetailView(generics.RetrieveUpdateAPIView):
             queryset = Lead.objects.all()
         else:
             queryset = Lead.objects.filter(assigned_to=user, is_archived=False)
-        return queryset.select_related("assigned_to", "created_by")
+        return queryset.select_related("assigned_to", "created_by", "import_batch")
 
 
 class CallerExternalLeadCreateView(APIView):
@@ -277,13 +282,24 @@ class LeadImportPreviewView(APIView):
         serializer.is_valid(raise_exception=True)
         upload = serializer.validated_data["file"]
         policy = serializer.validated_data["duplicate_policy"]
+        selected_callers = resolve_and_validate_callers(
+            serializer.validated_data.get("caller_ids"), lock=False
+        )
         try:
             preview = preview_upload(upload, duplicate_policy=policy)
         except ImportFileError as exc:
             raise ValidationError({"file": str(exc)}) from None
 
         staged, token = create_staged_import(
-            owner=request.user, preview=preview, duplicate_policy=policy
+            owner=request.user,
+            preview=preview,
+            duplicate_policy=policy,
+            original_filename=getattr(upload, "name", "") or "",
+            batch_name=serializer.validated_data.get("batch_name", ""),
+            caller_ids=[c.pk for c in selected_callers],
+        )
+        split_preview = compute_caller_split_preview(
+            preview["summary"]["importable"], selected_callers
         )
         return Response(
             {
@@ -291,6 +307,10 @@ class LeadImportPreviewView(APIView):
                 "commit_token": token,
                 "expires_at": staged.expires_at,
                 "duplicate_policy": policy,
+                "batch_name": staged.batch_name,
+                "original_filename": staged.original_filename,
+                "selected_caller_ids": staged.selected_caller_ids,
+                "split_preview": split_preview,
                 "header_mapping": preview["mapping"],
                 "summary": preview["summary"],
                 "rows": preview["row_results"],
@@ -306,11 +326,16 @@ class LeadImportCommitView(APIView):
         cleanup_expired_imports()
         serializer = LeadImportCommitSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        result = commit_staged_import(
-            staged_id=serializer.validated_data["staged_import_id"],
-            token=serializer.validated_data["commit_token"],
-            owner=request.user,
-        )
+        commit_kwargs = {
+            "staged_id": serializer.validated_data["staged_import_id"],
+            "token": serializer.validated_data["commit_token"],
+            "owner": request.user,
+        }
+        if "caller_ids" in serializer.validated_data:
+            commit_kwargs["caller_ids"] = serializer.validated_data["caller_ids"]
+        if "batch_name" in serializer.validated_data:
+            commit_kwargs["batch_name"] = serializer.validated_data["batch_name"]
+        result = commit_staged_import(**commit_kwargs)
         return Response(result)
 
 

@@ -192,10 +192,158 @@ export function isLeadDialable(lead: EmployeeLead): boolean {
   }
 }
 
+export function isLeadPendingCall(lead: EmployeeLead): boolean {
+  if (!lead) return false;
+  if (typeof lead.is_pending_call === 'boolean') {
+    return lead.is_pending_call;
+  }
+  if (typeof lead.call_count === 'number' && Number.isFinite(lead.call_count)) {
+    return lead.call_count <= 0;
+  }
+  if (lead.last_called_at && lead.last_called_at.trim().length > 0) {
+    return false;
+  }
+  return true;
+}
+
+function parseIsoTimestampMs(value: string | null | undefined): number {
+  if (!value || typeof value !== 'string') return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Returns the lead's assignment/batch priority timestamp in ms
+ * (`assigned_at` -> `import_batch_created_at` -> `created_at`).
+ */
+export function getLeadPriorityTimestampMs(lead: EmployeeLead): number {
+  return (
+    parseIsoTimestampMs(lead.assigned_at) ||
+    parseIsoTimestampMs(lead.import_batch_created_at) ||
+    parseIsoTimestampMs(lead.created_at) ||
+    0
+  );
+}
+
+/**
+ * Floors timestamps into 5-second assignment waves so rows created/assigned
+ * together in a single CSV/XLSX batch transaction keep natural CSV order
+ * (`a.id - b.id`) while newer batches strictly outrank older batches.
+ */
+function getLeadPriorityWaveBucket(lead: EmployeeLead): number {
+  const ms = getLeadPriorityTimestampMs(lead);
+  return ms > 0 ? Math.floor(ms / 5_000) : 0;
+}
+
+function getNormalizedBatchId(lead: EmployeeLead): number {
+  return typeof lead.import_batch_id === 'number' &&
+    Number.isInteger(lead.import_batch_id) &&
+    lead.import_batch_id > 0
+    ? lead.import_batch_id
+    : 0;
+}
+
+/**
+ * Returns true if `candidate` belongs to a strictly newer assigned batch or
+ * assignment wave than `existing` (or is pending while `existing` is already called).
+ */
+export function isStrictlyNewerPriorityLead(
+  candidate: EmployeeLead,
+  existing: EmployeeLead
+): boolean {
+  const candidatePending = isLeadPendingCall(candidate);
+  const existingPending = isLeadPendingCall(existing);
+  if (candidatePending && !existingPending) {
+    return true;
+  }
+  if (!candidatePending && existingPending) {
+    return false;
+  }
+
+  const candidateWave = getLeadPriorityWaveBucket(candidate);
+  const existingWave = getLeadPriorityWaveBucket(existing);
+  if (candidateWave !== existingWave) {
+    return candidateWave > existingWave;
+  }
+
+  const candidateBatchId = getNormalizedBatchId(candidate);
+  const existingBatchId = getNormalizedBatchId(existing);
+  if (candidateBatchId > 0 && candidateBatchId !== existingBatchId) {
+    return candidateBatchId > existingBatchId;
+  }
+
+  return false;
+}
+
+/**
+ * Priority comparator for Auto Dialer queue ordering:
+ * 1. Pending (uncalled) leads ALWAYS before already-called leads.
+ * 2. Among pending leads: newest assigned batch / assignment wave FIRST
+ *    (so newly assigned batches preempt older pending batches), then status
+ *    priority (`NEW -> INTERESTED -> CONTACTED`), then natural row order (`a.id - b.id`).
+ * 3. Among already-called leads (redial mode): status priority, then least-recently-called
+ *    first so the most recently called lead moves to the end of the queue.
+ */
+export function compareAutoDialerLeadPriority(
+  a: EmployeeLead,
+  b: EmployeeLead
+): number {
+  const pendingA = isLeadPendingCall(a);
+  const pendingB = isLeadPendingCall(b);
+  if (pendingA !== pendingB) {
+    return pendingA ? -1 : 1;
+  }
+
+  if (pendingA) {
+    const batchIdA = getNormalizedBatchId(a);
+    const batchIdB = getNormalizedBatchId(b);
+    const waveA = getLeadPriorityWaveBucket(a);
+    const waveB = getLeadPriorityWaveBucket(b);
+
+    if (batchIdA > 0 && batchIdA === batchIdB) {
+      if (waveA !== waveB) {
+        return waveB - waveA;
+      }
+    } else {
+      if (waveA !== waveB) {
+        return waveB - waveA;
+      }
+      if (batchIdA !== batchIdB && (batchIdA > 0 || batchIdB > 0)) {
+        return batchIdB - batchIdA;
+      }
+    }
+
+    const statusDiff =
+      (STATUS_PRIORITY_ORDER[a.status] ?? 99) -
+      (STATUS_PRIORITY_ORDER[b.status] ?? 99);
+    if (statusDiff !== 0) {
+      return statusDiff;
+    }
+    return a.id - b.id;
+  }
+
+  const statusDiff =
+    (STATUS_PRIORITY_ORDER[a.status] ?? 99) -
+    (STATUS_PRIORITY_ORDER[b.status] ?? 99);
+  if (statusDiff !== 0) {
+    return statusDiff;
+  }
+
+  const lastCalledA = parseIsoTimestampMs(a.last_called_at);
+  const lastCalledB = parseIsoTimestampMs(b.last_called_at);
+  if (lastCalledA !== lastCalledB) {
+    return lastCalledA - lastCalledB;
+  }
+
+  return a.id - b.id;
+}
+
 export function filterAndOrderEligibleLeads(
   leads: EmployeeLead[],
-  eligibleStatuses: LeadStatus[] = DEFAULT_ELIGIBLE_LEAD_STATUSES
+  eligibleStatuses: LeadStatus[] = DEFAULT_ELIGIBLE_LEAD_STATUSES,
+  options: { includeCalledLeads?: boolean } = {}
 ): EmployeeLead[] {
+  const includeCalledLeads = Boolean(options.includeCalledLeads);
   const allowedStatuses = new Set<LeadStatus>(
     eligibleStatuses.length > 0 ? eligibleStatuses : DEFAULT_ELIGIBLE_LEAD_STATUSES
   );
@@ -206,19 +354,12 @@ export function filterAndOrderEligibleLeads(
     if (!lead || seenIds.has(lead.id)) continue;
     if (!allowedStatuses.has(lead.status)) continue;
     if (!isLeadDialable(lead)) continue;
+    if (!includeCalledLeads && !isLeadPendingCall(lead)) continue;
     seenIds.add(lead.id);
     filtered.push(lead);
   }
 
-  return filtered.sort((a, b) => {
-    const priorityDiff =
-      (STATUS_PRIORITY_ORDER[a.status] ?? 99) -
-      (STATUS_PRIORITY_ORDER[b.status] ?? 99);
-    if (priorityDiff !== 0) {
-      return priorityDiff;
-    }
-    return a.id - b.id;
-  });
+  return filtered.sort(compareAutoDialerLeadPriority);
 }
 
 export interface FetchAssignedLeadsPageFn {
@@ -234,6 +375,7 @@ export interface FetchAssignedLeadsPageFn {
 export async function fetchAllEligibleAssignedLeads(
   options: {
     eligibleStatuses?: LeadStatus[];
+    includeCalledLeads?: boolean;
     pageSize?: number;
     maxPages?: number;
     signal?: AbortSignal;
@@ -245,6 +387,7 @@ export async function fetchAllEligibleAssignedLeads(
 }> {
   const eligibleStatuses =
     options.eligibleStatuses ?? DEFAULT_ELIGIBLE_LEAD_STATUSES;
+  const includeCalledLeads = Boolean(options.includeCalledLeads);
   const pageSize = options.pageSize ?? 100;
   const maxPages = options.maxPages ?? 25;
   const fetchPage = options.fetchPage ?? fetchAssignedLeads;
@@ -277,7 +420,9 @@ export async function fetchAllEligibleAssignedLeads(
     }
   }
 
-  const eligibleLeads = filterAndOrderEligibleLeads(allLeads, eligibleStatuses);
+  const eligibleLeads = filterAndOrderEligibleLeads(allLeads, eligibleStatuses, {
+    includeCalledLeads,
+  });
   return { eligibleLeads, leadsById };
 }
 
@@ -326,6 +471,7 @@ export function createAutoDialerSession(params: {
   userId: number;
   leads: EmployeeLead[];
   eligibleStatuses?: LeadStatus[];
+  includeCalledLeads?: boolean;
   nowIso?: string;
 }): AutoDialerSessionState {
   const nowIso = params.nowIso ?? new Date().toISOString();
@@ -333,7 +479,10 @@ export function createAutoDialerSession(params: {
     params.eligibleStatuses && params.eligibleStatuses.length > 0
       ? params.eligibleStatuses
       : DEFAULT_ELIGIBLE_LEAD_STATUSES;
-  const ordered = filterAndOrderEligibleLeads(params.leads, eligibleStatuses);
+  const includeCalledLeads = Boolean(params.includeCalledLeads);
+  const ordered = filterAndOrderEligibleLeads(params.leads, eligibleStatuses, {
+    includeCalledLeads,
+  });
   const queueLeadIds = ordered.map((lead) => lead.id);
   const currentLeadId = queueLeadIds[0] ?? null;
 
@@ -344,6 +493,7 @@ export function createAutoDialerSession(params: {
     startedAtIso: nowIso,
     updatedAtIso: nowIso,
     eligibleStatuses,
+    includeCalledLeads,
     queueLeadIds,
     currentLeadId,
     completedLeadIds: [],
@@ -392,6 +542,53 @@ export function stopAutoDialerSession(
   return {
     ...session,
     status: 'stopped',
+    currentLeadId: null,
+    updatedAtIso: nowIso,
+  };
+}
+
+/**
+ * Marks a lead as already called inside an active/paused session even if the call
+ * was submitted outside the Auto Dialer screen (e.g. quick call from Leads tab).
+ */
+export function markLeadCalledInSession(
+  session: AutoDialerSessionState,
+  calledLeadId: number,
+  nowIso: string = new Date().toISOString()
+): AutoDialerSessionState {
+  if (!Number.isInteger(calledLeadId) || calledLeadId <= 0) {
+    return session;
+  }
+  const inQueue =
+    session.queueLeadIds.includes(calledLeadId) ||
+    session.currentLeadId === calledLeadId;
+  if (!inQueue) {
+    return session;
+  }
+
+  const completedLeadIds = session.completedLeadIds.includes(calledLeadId)
+    ? session.completedLeadIds
+    : [...session.completedLeadIds, calledLeadId];
+
+  const shouldClearDraft = session.activeAttemptDraft?.leadId === calledLeadId;
+  const nextLeadId =
+    session.currentLeadId === calledLeadId
+      ? resolveNextLeadId(
+          session.queueLeadIds,
+          completedLeadIds,
+          session.skippedLeads.map((item) => item.leadId)
+        )
+      : session.currentLeadId;
+
+  return {
+    ...session,
+    completedLeadIds,
+    currentLeadId: nextLeadId,
+    activeAttemptDraft: shouldClearDraft ? null : session.activeAttemptDraft,
+    status:
+      nextLeadId === null && session.status === 'active'
+        ? 'stopped'
+        : session.status,
     updatedAtIso: nowIso,
   };
 }
@@ -1245,6 +1442,10 @@ export function abandonActiveAttemptDraft(
 
 /**
  * Safely reconciles the session queue when the assigned lead list is refreshed mid-session.
+ *
+ * - Drops reassigned, archived, or already-called leads (when `includeCalledLeads` is false).
+ * - Promotes newly assigned higher-priority batches ahead of older pending batches, and switches
+ *   `currentLeadId` to the new priority pending lead when no active call draft is in progress.
  */
 export function mergeRefreshedLeadsIntoSession(
   session: AutoDialerSessionState,
@@ -1253,10 +1454,13 @@ export function mergeRefreshedLeadsIntoSession(
 ): {
   session: AutoDialerSessionState;
   currentLeadUnavailableReason: string | null;
+  priorityQueueNotice: string | null;
 } {
+  const includeCalledLeads = Boolean(session.includeCalledLeads);
   const freshEligible = filterAndOrderEligibleLeads(
     freshLeads,
-    session.eligibleStatuses
+    session.eligibleStatuses,
+    { includeCalledLeads }
   );
   const freshMap = new Map<number, EmployeeLead>(
     freshLeads.map((l) => [l.id, l])
@@ -1265,24 +1469,87 @@ export function mergeRefreshedLeadsIntoSession(
 
   const completedSet = new Set(session.completedLeadIds);
   const skippedSet = new Set(session.skippedLeads.map((s) => s.leadId));
+  const previousQueueSet = new Set(session.queueLeadIds);
+  const activeDraftLeadId = session.activeAttemptDraft?.leadId ?? null;
+
+  // Keep already processed (completed/skipped) IDs so progress counts stay accurate
+  const processedIds: number[] = [];
+  const existingRemainingIds: number[] = [];
+  for (const id of session.queueLeadIds) {
+    if (completedSet.has(id) || skippedSet.has(id)) {
+      processedIds.push(id);
+    } else if (freshEligibleIds.has(id) || id === activeDraftLeadId) {
+      existingRemainingIds.push(id);
+    }
+  }
+
+  const newlyDiscoveredLeads = freshEligible.filter(
+    (lead) =>
+      !previousQueueSet.has(lead.id) &&
+      !completedSet.has(lead.id) &&
+      !skippedSet.has(lead.id)
+  );
+
+  const existingRemainingLeads = existingRemainingIds
+    .map((id) => freshMap.get(id))
+    .filter((lead): lead is EmployeeLead => Boolean(lead));
+
+  // Detect whether any newly assigned lead (e.g. a brand new batch) has strictly newer
+  // batch/assignment priority than any existing remaining pending lead.
+  const hasNewerPriorityBatch = newlyDiscoveredLeads.some((newLead) =>
+    existingRemainingLeads.some((oldLead) =>
+      isStrictlyNewerPriorityLead(newLead, oldLead)
+    )
+  );
+
+  let orderedRemainingIds: number[];
+  if (hasNewerPriorityBatch) {
+    // Re-rank all remaining leads by full priority order so the newly assigned batch leads
+    // immediately jump to the front ahead of older pending batches.
+    const remainingLeadMap = new Map<number, EmployeeLead>();
+    for (const lead of freshEligible) {
+      if (!completedSet.has(lead.id) && !skippedSet.has(lead.id)) {
+        remainingLeadMap.set(lead.id, lead);
+      }
+    }
+    const sortedRemaining = Array.from(remainingLeadMap.values()).sort(
+      compareAutoDialerLeadPriority
+    );
+    orderedRemainingIds = sortedRemaining.map((l) => l.id);
+    if (
+      activeDraftLeadId !== null &&
+      !completedSet.has(activeDraftLeadId) &&
+      !skippedSet.has(activeDraftLeadId)
+    ) {
+      orderedRemainingIds = [
+        activeDraftLeadId,
+        ...orderedRemainingIds.filter((id) => id !== activeDraftLeadId),
+      ];
+    }
+  } else {
+    // Preserve stable order of existing remaining leads and append same-wave/lower-priority additions
+    const seenRemaining = new Set(existingRemainingIds);
+    orderedRemainingIds = [...existingRemainingIds];
+    for (const lead of newlyDiscoveredLeads) {
+      if (!seenRemaining.has(lead.id)) {
+        seenRemaining.add(lead.id);
+        orderedRemainingIds.push(lead.id);
+      }
+    }
+  }
 
   const updatedQueueIds: number[] = [];
-  const seen = new Set<number>();
-
-  for (const id of session.queueLeadIds) {
-    if (completedSet.has(id) || skippedSet.has(id) || freshEligibleIds.has(id)) {
-      seen.add(id);
+  const seenQueue = new Set<number>();
+  for (const id of [...processedIds, ...orderedRemainingIds]) {
+    if (!seenQueue.has(id)) {
+      seenQueue.add(id);
       updatedQueueIds.push(id);
     }
   }
-  for (const lead of freshEligible) {
-    if (!seen.has(lead.id)) {
-      seen.add(lead.id);
-      updatedQueueIds.push(lead.id);
-    }
-  }
 
+  const skippedIds = session.skippedLeads.map((s) => s.leadId);
   let currentLeadUnavailableReason: string | null = null;
+  let priorityQueueNotice: string | null = null;
   let nextCurrentLeadId = session.currentLeadId;
 
   if (
@@ -1297,14 +1564,37 @@ export function mergeRefreshedLeadsIntoSession(
       nextCurrentLeadId = resolveNextLeadId(
         updatedQueueIds,
         session.completedLeadIds,
-        session.skippedLeads.map((s) => s.leadId)
+        skippedIds
       );
+    } else if (
+      nextCurrentLeadId !== activeDraftLeadId &&
+      !freshEligibleIds.has(nextCurrentLeadId)
+    ) {
+      // Lead was already called or moved to a non-eligible status -> advance immediately to next pending lead
+      nextCurrentLeadId = resolveNextLeadId(
+        updatedQueueIds,
+        session.completedLeadIds,
+        skippedIds
+      );
+    } else if (
+      hasNewerPriorityBatch &&
+      activeDraftLeadId === null &&
+      orderedRemainingIds.length > 0 &&
+      orderedRemainingIds[0] !== nextCurrentLeadId
+    ) {
+      const topLead = freshMap.get(orderedRemainingIds[0]);
+      if (topLead && isStrictlyNewerPriorityLead(topLead, stillAssigned)) {
+        nextCurrentLeadId = topLead.id;
+        priorityQueueNotice = topLead.import_batch_name
+          ? `New priority batch "${topLead.import_batch_name}" assigned — switched to its pending lead.`
+          : 'New priority pending leads assigned — queue updated to call them first.';
+      }
     }
   } else {
     nextCurrentLeadId = resolveNextLeadId(
       updatedQueueIds,
       session.completedLeadIds,
-      session.skippedLeads.map((s) => s.leadId)
+      skippedIds
     );
   }
 
@@ -1320,6 +1610,7 @@ export function mergeRefreshedLeadsIntoSession(
       updatedAtIso: nowIso,
     },
     currentLeadUnavailableReason,
+    priorityQueueNotice,
   };
 }
 

@@ -182,6 +182,14 @@ class AdminLeadSerializer(serializers.ModelSerializer):
 class EmployeeLeadSerializer(serializers.ModelSerializer):
     """Read-only employee representation; internal notes and ownership are hidden."""
 
+    import_batch_id = serializers.IntegerField(read_only=True)
+    import_batch_name = serializers.SerializerMethodField()
+    import_batch_created_at = serializers.SerializerMethodField()
+    assigned_at = serializers.SerializerMethodField()
+    call_count = serializers.SerializerMethodField()
+    last_called_at = serializers.SerializerMethodField()
+    is_pending_call = serializers.SerializerMethodField()
+
     class Meta:
         model = Lead
         fields = [
@@ -202,10 +210,59 @@ class EmployeeLeadSerializer(serializers.ModelSerializer):
             "status",
             "source",
             "is_external",
+            "import_batch_id",
+            "import_batch_name",
+            "import_batch_created_at",
+            "assigned_at",
+            "call_count",
+            "last_called_at",
+            "is_pending_call",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def _get_cached_import_batch(self, obj):
+        if obj.import_batch_id is None:
+            return None
+        if "import_batch" in obj._state.fields_cache:
+            return obj._state.fields_cache["import_batch"]
+        return None
+
+    def get_import_batch_name(self, obj):
+        batch = self._get_cached_import_batch(obj)
+        return batch.name if batch is not None else None
+
+    def get_import_batch_created_at(self, obj):
+        batch = self._get_cached_import_batch(obj)
+        if batch is None or batch.created_at is None:
+            return None
+        return serializers.DateTimeField().to_representation(batch.created_at)
+
+    def get_assigned_at(self, obj):
+        value = getattr(obj, "caller_assigned_at", None) or obj.created_at
+        if value is None:
+            return None
+        return serializers.DateTimeField().to_representation(value)
+
+    def get_call_count(self, obj):
+        return int(getattr(obj, "caller_call_count", 0) or 0)
+
+    def get_last_called_at(self, obj):
+        value = getattr(obj, "caller_last_called_at", None)
+        if value is None:
+            return None
+        return serializers.DateTimeField().to_representation(value)
+
+    def get_is_pending_call(self, obj):
+        call_count = int(getattr(obj, "caller_call_count", 0) or 0)
+        if call_count <= 0:
+            return True
+        last_call_created = getattr(obj, "caller_last_call_created_at", None)
+        assigned_at = getattr(obj, "caller_assigned_at", None)
+        if last_call_created is not None and assigned_at is not None:
+            return last_call_created < assigned_at
+        return False
 
 
 class CallerExternalLeadCreateSerializer(serializers.Serializer):

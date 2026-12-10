@@ -267,6 +267,7 @@ export async function loadPersistedDialerSession(
           ? parsed.updatedAtIso
           : new Date().toISOString(),
       eligibleStatuses: sanitizeEligibleStatuses(parsed.eligibleStatuses),
+      includeCalledLeads: Boolean(parsed.includeCalledLeads),
       queueLeadIds,
       currentLeadId,
       completedLeadIds,

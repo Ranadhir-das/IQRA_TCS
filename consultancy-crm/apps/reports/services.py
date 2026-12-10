@@ -1039,8 +1039,13 @@ def build_employee_workspace_summary(
         round(total_talk_time_seconds / total_calls) if total_calls > 0 else 0
     )
 
+    from apps.leads.services import annotate_caller_lead_priority
+
     recent_leads_qs = (
-        Lead.objects.filter(assigned_to=employee, is_archived=False)
+        annotate_caller_lead_priority(
+            Lead.objects.filter(assigned_to=employee, is_archived=False),
+            employee,
+        )
         .order_by("-created_at", "-id")[:5]
     )
 

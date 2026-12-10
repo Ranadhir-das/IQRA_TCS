@@ -45,6 +45,35 @@ function normalizeLeadSource(rawSource: unknown, rawIsExternal?: unknown): LeadS
 export function sanitizeEmployeeLead(raw: unknown): EmployeeLead {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const source = normalizeLeadSource(record.source, record.is_external);
+  const rawBatchId =
+    typeof record.import_batch_id === 'number'
+      ? record.import_batch_id
+      : Number(record.import_batch_id ?? 0);
+  const importBatchId =
+    Number.isInteger(rawBatchId) && rawBatchId > 0 ? rawBatchId : null;
+  const rawCallCount =
+    typeof record.call_count === 'number'
+      ? record.call_count
+      : typeof record.call_count === 'string' && record.call_count.trim() !== ''
+        ? Number(record.call_count)
+        : undefined;
+  const callCount =
+    typeof rawCallCount === 'number' &&
+    Number.isFinite(rawCallCount) &&
+    rawCallCount >= 0
+      ? Math.floor(rawCallCount)
+      : undefined;
+  const lastCalledAt =
+    typeof record.last_called_at === 'string' && record.last_called_at.trim()
+      ? record.last_called_at.trim()
+      : record.last_called_at === null
+        ? null
+        : undefined;
+  const isPendingCall =
+    typeof record.is_pending_call === 'boolean'
+      ? record.is_pending_call
+      : undefined;
+
   const lead: EmployeeLead = {
     id: typeof record.id === 'number' ? record.id : Number(record.id ?? 0),
     name: typeof record.name === 'string' ? record.name : '',
@@ -63,6 +92,23 @@ export function sanitizeEmployeeLead(raw: unknown): EmployeeLead {
     status: normalizeLeadStatus(record.status),
     source,
     is_external: source === 'EXTERNAL',
+    import_batch_id: importBatchId,
+    import_batch_name:
+      typeof record.import_batch_name === 'string' && record.import_batch_name.trim()
+        ? record.import_batch_name.trim()
+        : null,
+    import_batch_created_at:
+      typeof record.import_batch_created_at === 'string' &&
+      record.import_batch_created_at.trim()
+        ? record.import_batch_created_at.trim()
+        : null,
+    assigned_at:
+      typeof record.assigned_at === 'string' && record.assigned_at.trim()
+        ? record.assigned_at.trim()
+        : null,
+    ...(callCount !== undefined ? { call_count: callCount } : {}),
+    ...(lastCalledAt !== undefined ? { last_called_at: lastCalledAt } : {}),
+    ...(isPendingCall !== undefined ? { is_pending_call: isPendingCall } : {}),
     created_at: typeof record.created_at === 'string' ? record.created_at : '',
     updated_at: typeof record.updated_at === 'string' ? record.updated_at : '',
   };

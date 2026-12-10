@@ -932,6 +932,97 @@ class LeadAPITests(TestCase):
         self.assertContains(mgr_ext_page, "Sana Begum")
         self.assertContains(mgr_ext_page, "Manager External Lead")
 
+    def test_employee_lead_api_exposes_call_status_and_batch_priority_metadata(self):
+        from datetime import timedelta
+        import uuid
+        from django.utils import timezone
+        from apps.calls.models import CallOutcome
+        from apps.leads.models import LeadImportBatch
+
+        old_batch = LeadImportBatch.objects.create(
+            name="Dec 8 Batch",
+            original_filename="dec8.csv",
+            uploaded_by=self.admin,
+            total_rows=2,
+            created_count=2,
+        )
+        new_batch = LeadImportBatch.objects.create(
+            name="Dec 10 Priority Batch",
+            original_filename="dec10.csv",
+            uploaded_by=self.admin,
+            total_rows=1,
+            created_count=1,
+        )
+
+        old_lead_1 = _make_lead(
+            "Old Batch One", "9876591001", import_batch=old_batch
+        )
+        old_lead_2 = _make_lead(
+            "Old Batch Two", "9876591002", import_batch=old_batch
+        )
+        new_lead = _make_lead(
+            "New Priority Lead", "9876592001", import_batch=new_batch
+        )
+        set_lead_assignment(old_lead_1, self.employee, self.admin, "Assign old batch")
+        set_lead_assignment(old_lead_2, self.employee, self.admin, "Assign old batch")
+        set_lead_assignment(new_lead, self.employee, self.admin, "Assign new batch")
+
+        # 1. Before any call, all leads show call_count=0, last_called_at=None, is_pending_call=True
+        self.authenticate(self.employee)
+        list_before = self.client.get(LEADS_URL)
+        self.assertEqual(list_before.status_code, status.HTTP_200_OK)
+        by_id_before = {row["id"]: row for row in list_before.json()["results"]}
+        self.assertEqual(by_id_before[old_lead_1.pk]["call_count"], 0)
+        self.assertIsNone(by_id_before[old_lead_1.pk]["last_called_at"])
+        self.assertTrue(by_id_before[old_lead_1.pk]["is_pending_call"])
+        self.assertEqual(by_id_before[old_lead_1.pk]["import_batch_id"], old_batch.pk)
+        self.assertEqual(by_id_before[old_lead_1.pk]["import_batch_name"], "Dec 8 Batch")
+        self.assertEqual(by_id_before[new_lead.pk]["import_batch_id"], new_batch.pk)
+        self.assertEqual(by_id_before[new_lead.pk]["import_batch_name"], "Dec 10 Priority Batch")
+        self.assertNotIn("internal_notes", by_id_before[new_lead.pk])
+        self.assertNotIn("assigned_to", by_id_before[new_lead.pk])
+
+        # 2. Caller logs a call on old_lead_1 -> old_lead_1 flips to is_pending_call=False, call_count=1
+        outcome, _ = CallOutcome.objects.get_or_create(
+            code="PRIORITY_TEST_CALL", defaults={"label": "Connected"}
+        )
+        now = timezone.now()
+        call_resp = self.client.post(
+            "/api/v1/calls/",
+            {
+                "lead_id": old_lead_1.pk,
+                "client_event_id": str(uuid.uuid4()),
+                "outcome_code": outcome.code,
+                "started_at": (now - timedelta(seconds=45)).isoformat(),
+                "ended_at": now.isoformat(),
+                "employee_notes": "Spoke to student",
+            },
+            format="json",
+        )
+        self.assertEqual(call_resp.status_code, status.HTTP_201_CREATED, call_resp.json())
+
+        list_after = self.client.get(LEADS_URL)
+        by_id_after = {row["id"]: row for row in list_after.json()["results"]}
+        self.assertEqual(by_id_after[old_lead_1.pk]["call_count"], 1)
+        self.assertIsNotNone(by_id_after[old_lead_1.pk]["last_called_at"])
+        self.assertFalse(by_id_after[old_lead_1.pk]["is_pending_call"])
+        self.assertTrue(by_id_after[old_lead_2.pk]["is_pending_call"])
+        self.assertTrue(by_id_after[new_lead.pk]["is_pending_call"])
+
+        # Detail endpoint returns the exact same metadata
+        detail_resp = self.client.get(f"{LEADS_URL}{old_lead_1.pk}/")
+        self.assertEqual(detail_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(detail_resp.json()["is_pending_call"])
+        self.assertEqual(detail_resp.json()["call_count"], 1)
+
+        # 3. Reassigning old_lead_1 to other_employee makes it pending (uncalled) for other_employee
+        set_lead_assignment(old_lead_1, self.other_employee, self.admin, "Transfer to other caller")
+        self.authenticate(self.other_employee)
+        other_detail = self.client.get(f"{LEADS_URL}{old_lead_1.pk}/")
+        self.assertEqual(other_detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(other_detail.json()["call_count"], 0)
+        self.assertTrue(other_detail.json()["is_pending_call"])
+
     def test_lead_search_filters_and_query_validation(self):
         self.employee.first_name = "Aisha"
         self.employee.last_name = "Khan"

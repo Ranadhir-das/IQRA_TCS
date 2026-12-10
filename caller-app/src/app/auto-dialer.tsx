@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { router } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
   Alert,
@@ -18,7 +18,10 @@ import { LEAD_STATUS_META } from '../constants/leads.ts';
 import type { AppColors } from '../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../context/AppThemeContext.tsx';
 import { useAutoDialer } from '../context/AutoDialerContext.tsx';
-import { DEFAULT_ELIGIBLE_LEAD_STATUSES } from '../services/autoDialer.ts';
+import {
+  DEFAULT_ELIGIBLE_LEAD_STATUSES,
+  isLeadPendingCall,
+} from '../services/autoDialer.ts';
 import type { LeadStatus } from '../types/index.ts';
 import { formatDateTime, formatDurationSeconds } from '../utils/format.ts';
 
@@ -40,10 +43,12 @@ export default function AutoDialerScreen() {
     loadingQueue,
     queueError,
     unavailableLeadWarning,
+    priorityQueueNotice,
     permissions,
     countdown,
     liveCallState,
     dismissUnavailableLeadWarning,
+    dismissPriorityQueueNotice,
     refreshPermissions,
     requestPermissions,
     openPermissionSettings,
@@ -63,6 +68,9 @@ export default function AutoDialerScreen() {
   const [selectedStatuses, setSelectedStatuses] = useState<LeadStatus[]>(
     session?.eligibleStatuses ?? DEFAULT_ELIGIBLE_LEAD_STATUSES
   );
+  const [includeCalledLeads, setIncludeCalledLeads] = useState<boolean>(
+    Boolean(session?.includeCalledLeads)
+  );
   const [skipReasonInput, setSkipReasonInput] = useState('');
   const [showSkipBox, setShowSkipBox] = useState(false);
   const [dialError, setDialError] = useState<string | null>(null);
@@ -73,6 +81,31 @@ export default function AutoDialerScreen() {
   useEffect(() => {
     void refreshPermissions();
   }, [refreshPermissions]);
+
+  const sessionId = session?.sessionId ?? null;
+  const sessionStatus = session?.status ?? null;
+  const hasActiveDraft = Boolean(session?.activeAttemptDraft);
+  const isCountdownRunning = countdown?.state === 'COUNTDOWN';
+
+  // Automatically re-check server queue when returning to Auto Dialer (e.g. after a call or new batch assignment)
+  useFocusEffect(
+    useCallback(() => {
+      if (
+        sessionId &&
+        (sessionStatus === 'active' || sessionStatus === 'paused') &&
+        !hasActiveDraft &&
+        !isCountdownRunning
+      ) {
+        void refreshSessionLeads({ silent: true });
+      }
+    }, [
+      sessionId,
+      sessionStatus,
+      hasActiveDraft,
+      isCountdownRunning,
+      refreshSessionLeads,
+    ])
+  );
 
   const toggleStatusFilter = (status: LeadStatus) => {
     setSelectedStatuses((prev) => {
@@ -89,10 +122,14 @@ export default function AutoDialerScreen() {
     setCancelNotice(null);
     setShowSkipBox(false);
     setSkipReasonInput('');
-    const created = await startNewSession(selectedStatuses);
+    const created = await startNewSession(selectedStatuses, {
+      includeCalledLeads,
+    });
     if (created && created.queueLeadIds.length === 0) {
       setDialError(
-        'No assigned leads with valid phone numbers match the selected status filters.'
+        includeCalledLeads
+          ? 'No assigned leads with valid phone numbers match the selected status filters.'
+          : 'No pending (uncalled) leads remain for the selected statuses. Enable "Include Already Called (Redial)" below if you want to redial previously called leads.'
       );
     }
   };
@@ -291,6 +328,15 @@ export default function AutoDialerScreen() {
             message={unavailableLeadWarning}
             actionLabel="Dismiss"
             onAction={dismissUnavailableLeadWarning}
+          />
+        ) : null}
+
+        {priorityQueueNotice ? (
+          <ErrorBanner
+            variant="info"
+            message={priorityQueueNotice}
+            actionLabel="Dismiss"
+            onAction={dismissPriorityQueueNotice}
           />
         ) : null}
 
@@ -592,8 +638,47 @@ export default function AutoDialerScreen() {
             <Text style={styles.sessionSubtext}>
               {isQueueCompleted
                 ? `All ${progress.totalQueued} eligible leads in this session have been processed (${progress.completedCount} called, ${progress.skippedCount} skipped). Select statuses below to start a new session.`
-                : 'Select which assigned lead statuses to include in the calling queue (prioritized: New → Interested → Contacted).'}
+                : 'Priority order: Pending (uncalled) leads first → Newest assigned batch first → Status (New → Interested → Contacted).'}
             </Text>
+
+            <View style={styles.queueModeWrap}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: !includeCalledLeads }}
+                onPress={() => setIncludeCalledLeads(false)}
+                style={[
+                  styles.queueModePill,
+                  !includeCalledLeads && styles.queueModePillSelected,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.queueModePillText,
+                    !includeCalledLeads && styles.queueModePillTextSelected,
+                  ]}
+                >
+                  Pending Only (Recommended)
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: includeCalledLeads }}
+                onPress={() => setIncludeCalledLeads(true)}
+                style={[
+                  styles.queueModePill,
+                  includeCalledLeads && styles.queueModePillSelected,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.queueModePillText,
+                    includeCalledLeads && styles.queueModePillTextSelected,
+                  ]}
+                >
+                  Include Already Called (Redial)
+                </Text>
+              </Pressable>
+            </View>
 
             <View style={styles.statusChipsWrap}>
               {SELECTABLE_LEAD_STATUSES.map((statusItem) => {
@@ -744,6 +829,41 @@ export default function AutoDialerScreen() {
                       ? ` · Alt: ${currentLead.alternate_phone}`
                       : ''}
                   </Text>
+
+                  <View style={styles.leadPriorityPillsRow}>
+                    <View
+                      style={[
+                        styles.leadPriorityPill,
+                        isLeadPendingCall(currentLead)
+                          ? styles.leadPriorityPillPending
+                          : styles.leadPriorityPillCalled,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.leadPriorityPillText,
+                          isLeadPendingCall(currentLead)
+                            ? styles.leadPriorityPillTextPending
+                            : styles.leadPriorityPillTextCalled,
+                        ]}
+                      >
+                        {isLeadPendingCall(currentLead)
+                          ? 'Pending · Priority Call'
+                          : `Called ${currentLead.call_count ?? 1}× · Redial`}
+                      </Text>
+                    </View>
+                    {currentLead.import_batch_name ? (
+                      <View style={styles.leadBatchPill}>
+                        <Text style={styles.leadBatchPillText} numberOfLines={1}>
+                          Batch: {currentLead.import_batch_name}
+                        </Text>
+                      </View>
+                    ) : currentLead.is_external ? (
+                      <View style={styles.leadBatchPill}>
+                        <Text style={styles.leadBatchPillText}>External Lead</Text>
+                      </View>
+                    ) : null}
+                  </View>
 
                   <View style={styles.leadDetailGrid}>
                     <View style={styles.leadDetailRow}>
@@ -1600,5 +1720,78 @@ const createStyles = (colors: AppColors) =>
     },
     buttonPressed: {
       opacity: 0.82,
+    },
+    queueModeWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: 12,
+      marginBottom: 4,
+    },
+    queueModePill: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    queueModePillSelected: {
+      borderColor: colors.primary,
+      backgroundColor: colors.infoSoft,
+    },
+    queueModePillText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.secondary,
+    },
+    queueModePillTextSelected: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    leadPriorityPillsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 8,
+    },
+    leadPriorityPill: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    leadPriorityPillPending: {
+      backgroundColor: colors.successSoft,
+      borderColor: colors.success,
+    },
+    leadPriorityPillCalled: {
+      backgroundColor: colors.warningSoft,
+      borderColor: colors.warning,
+    },
+    leadPriorityPillText: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    leadPriorityPillTextPending: {
+      color: colors.success,
+    },
+    leadPriorityPillTextCalled: {
+      color: colors.warning,
+    },
+    leadBatchPill: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: colors.infoSoft,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      maxWidth: '100%',
+    },
+    leadBatchPillText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primary,
     },
   });

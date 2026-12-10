@@ -25,6 +25,7 @@ import {
   fetchActiveCallOutcomes,
   submitCallOutcome,
 } from '../services/calls.ts';
+import { markLeadsMutated } from '../services/leads.ts';
 import { enqueueOutgoingCallForRecordingSync } from '../services/recordingSyncEngine.ts';
 import type { CallOutcome, CallSubmissionResponse } from '../types/index.ts';
 import { formatDateTime, formatDurationSeconds } from '../utils/format.ts';
@@ -52,6 +53,7 @@ export default function LogCallScreen() {
     session: dialerSession,
     saveDraftProgress,
     completeCallForDraft,
+    recordLeadCalledExternally,
     pauseSession,
     abandonCurrentDraft,
   } = useAutoDialer();
@@ -396,7 +398,8 @@ export default function LogCallScreen() {
         const wasAutoDetected =
           hasDetectedDuration && !isManualOverrideActive;
 
-        await completeCallForDraft(leadId, eventIdToUse);
+        markLeadsMutated();
+        await completeCallForDraft(leadId, eventIdToUse, result.call.ended_at);
 
         if (user?.id) {
           void enqueueOutgoingCallForRecordingSync({
@@ -433,11 +436,15 @@ export default function LogCallScreen() {
           () => computeCallTimestampsFromDuration(effectiveDurationSeconds)
         );
 
+        markLeadsMutated();
         if (isFromAutoDialer) {
           await completeCallForDraft(
             leadId,
-            preferredDraftUuid || result.call.client_event_id
+            preferredDraftUuid || result.call.client_event_id,
+            result.call.ended_at
           );
+        } else {
+          await recordLeadCalledExternally(leadId, result.call.ended_at);
         }
 
         if (user?.id) {

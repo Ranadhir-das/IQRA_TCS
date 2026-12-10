@@ -26,6 +26,7 @@ import {
   finalizeCountdownToCallInitiated,
   initiateNativeAutoDialerCallAttempt,
   loadPersistedDialerSession,
+  markLeadCalledInSession,
   mergeRefreshedLeadsIntoSession,
   pauseAutoDialerSession,
   processNativeCallStateEvent,
@@ -51,7 +52,7 @@ import {
   stopNativeCallStateMonitoring,
   subscribeToNativeCallState,
 } from '../services/callstate.ts';
-import { fetchAssignedLeadDetail } from '../services/leads.ts';
+import { fetchAssignedLeadDetail, markLeadsMutated } from '../services/leads.ts';
 import type {
   AutoDialerAttemptDraft,
   AutoDialerPermissionSnapshot,
@@ -70,17 +71,20 @@ interface AutoDialerContextValue {
   loadingQueue: boolean;
   queueError: string | null;
   unavailableLeadWarning: string | null;
+  priorityQueueNotice: string | null;
   permissions: AutoDialerPermissionSnapshot | null;
   countdown: CountdownAttemptState | null;
   liveCallState: NativeCallState;
   dismissUnavailableLeadWarning: () => void;
+  dismissPriorityQueueNotice: () => void;
   refreshPermissions: () => Promise<AutoDialerPermissionSnapshot>;
   requestPermissions: () => Promise<AutoDialerPermissionSnapshot>;
   openPermissionSettings: () => Promise<void>;
   startNewSession: (
-    eligibleStatuses?: LeadStatus[]
+    eligibleStatuses?: LeadStatus[],
+    options?: { includeCalledLeads?: boolean }
   ) => Promise<AutoDialerSessionState | null>;
-  refreshSessionLeads: () => Promise<void>;
+  refreshSessionLeads: (options?: { silent?: boolean }) => Promise<void>;
   pauseSession: () => Promise<void>;
   resumeSession: () => Promise<void>;
   stopSession: () => Promise<void>;
@@ -112,8 +116,13 @@ interface AutoDialerContextValue {
   ) => Promise<void>;
   completeCallForDraft: (
     leadId: number,
-    clientEventId: string
+    clientEventId: string,
+    endedAtIso?: string
   ) => Promise<AutoDialerSessionState | null>;
+  recordLeadCalledExternally: (
+    leadId: number,
+    endedAtIso?: string
+  ) => Promise<void>;
   abandonCurrentDraft: (reason?: string, advanceToNext?: boolean) => Promise<void>;
 }
 
@@ -164,6 +173,9 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [unavailableLeadWarning, setUnavailableLeadWarning] = useState<string | null>(
+    null
+  );
+  const [priorityQueueNotice, setPriorityQueueNotice] = useState<string | null>(
     null
   );
   const [permissions, setPermissions] =
@@ -232,6 +244,7 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
       setLeadsById({});
       setQueueError(null);
       setUnavailableLeadWarning(null);
+      setPriorityQueueNotice(null);
       setLiveCallState('IDLE');
       void stopNativeCallStateMonitoring();
       return;
@@ -256,11 +269,36 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
           setSession(reconciled);
           sessionRef.current = reconciled;
 
-          const { leadsById: fetchedMap } = await fetchAllEligibleAssignedLeads({
-            eligibleStatuses: reconciled.eligibleStatuses,
-          });
+          const { eligibleLeads, leadsById: fetchedMap } =
+            await fetchAllEligibleAssignedLeads({
+              eligibleStatuses: reconciled.eligibleStatuses,
+              includeCalledLeads: Boolean(reconciled.includeCalledLeads),
+            });
           if (!active) return;
           setLeadsById(fetchedMap);
+
+          if (reconciled.status === 'active' || reconciled.status === 'paused') {
+            const {
+              session: merged,
+              currentLeadUnavailableReason,
+              priorityQueueNotice: notice,
+            } = mergeRefreshedLeadsIntoSession(
+              reconciled,
+              Object.values(fetchedMap).length > 0
+                ? Object.values(fetchedMap)
+                : eligibleLeads
+            );
+            if (!active) return;
+            setSession(merged);
+            sessionRef.current = merged;
+            void savePersistedDialerSession(merged);
+            if (currentLeadUnavailableReason) {
+              setUnavailableLeadWarning(currentLeadUnavailableReason);
+            }
+            if (notice) {
+              setPriorityQueueNotice(notice);
+            }
+          }
         } else {
           setSession(null);
         }
@@ -571,18 +609,22 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
 
   const startNewSession = useCallback(
     async (
-      eligibleStatuses: LeadStatus[] = DEFAULT_ELIGIBLE_LEAD_STATUSES
+      eligibleStatuses: LeadStatus[] = DEFAULT_ELIGIBLE_LEAD_STATUSES,
+      options: { includeCalledLeads?: boolean } = {}
     ): Promise<AutoDialerSessionState | null> => {
       if (!user?.id) return null;
+      const includeCalledLeads = Boolean(options.includeCalledLeads);
       cancelCallCountdown();
       setLoadingQueue(true);
       setQueueError(null);
       setUnavailableLeadWarning(null);
+      setPriorityQueueNotice(null);
 
       try {
         const { eligibleLeads, leadsById: fetchedMap } =
           await fetchAllEligibleAssignedLeads({
             eligibleStatuses,
+            includeCalledLeads,
           });
         setLeadsById(fetchedMap);
 
@@ -590,6 +632,7 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
           userId: user.id,
           leads: eligibleLeads,
           eligibleStatuses,
+          includeCalledLeads,
         });
         await persistAndSetSession(created);
         return created;
@@ -607,38 +650,62 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
     [user?.id, persistAndSetSession, cancelCallCountdown]
   );
 
-  const refreshSessionLeads = useCallback(async (): Promise<void> => {
-    const current = sessionRef.current;
-    if (!current || !user?.id) return;
+  const refreshSessionLeads = useCallback(
+    async (options: { silent?: boolean } = {}): Promise<void> => {
+      const current = sessionRef.current;
+      if (!current || !user?.id) return;
 
-    setLoadingQueue(true);
-    setQueueError(null);
-    try {
-      const { eligibleLeads, leadsById: fetchedMap } =
-        await fetchAllEligibleAssignedLeads({
-          eligibleStatuses: current.eligibleStatuses,
-        });
-      setLeadsById((prev) => ({ ...prev, ...fetchedMap }));
+      const isSilent = Boolean(options.silent);
+      if (!isSilent) {
+        setLoadingQueue(true);
+        setQueueError(null);
+      }
+      try {
+        const { eligibleLeads, leadsById: fetchedMap } =
+          await fetchAllEligibleAssignedLeads({
+            eligibleStatuses: current.eligibleStatuses,
+            includeCalledLeads: Boolean(current.includeCalledLeads),
+          });
+        setLeadsById((prev) => ({ ...prev, ...fetchedMap }));
 
-      const { session: merged, currentLeadUnavailableReason } =
-        mergeRefreshedLeadsIntoSession(
-          current,
+        const latestSession = sessionRef.current;
+        if (!latestSession || latestSession.sessionId !== current.sessionId) {
+          return;
+        }
+
+        const {
+          session: merged,
+          currentLeadUnavailableReason,
+          priorityQueueNotice: notice,
+        } = mergeRefreshedLeadsIntoSession(
+          latestSession,
           Object.values(fetchedMap).length > 0
             ? Object.values(fetchedMap)
             : eligibleLeads
         );
-      if (currentLeadUnavailableReason) {
-        setUnavailableLeadWarning(currentLeadUnavailableReason);
+        if (currentLeadUnavailableReason) {
+          setUnavailableLeadWarning(currentLeadUnavailableReason);
+        }
+        if (notice) {
+          setPriorityQueueNotice(notice);
+        }
+        await persistAndSetSession(merged);
+      } catch (err) {
+        if (!isSilent) {
+          setQueueError(
+            err instanceof Error
+              ? err.message
+              : 'Could not refresh assigned leads.'
+          );
+        }
+      } finally {
+        if (!isSilent) {
+          setLoadingQueue(false);
+        }
       }
-      await persistAndSetSession(merged);
-    } catch (err) {
-      setQueueError(
-        err instanceof Error ? err.message : 'Could not refresh assigned leads.'
-      );
-    } finally {
-      setLoadingQueue(false);
-    }
-  }, [user?.id, persistAndSetSession]);
+    },
+    [user?.id, persistAndSetSession]
+  );
 
   const pauseSession = useCallback(async (): Promise<void> => {
     cancelCallCountdown();
@@ -653,7 +720,8 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
     if (!current) return;
     const resumed = resumeAutoDialerSession(current);
     await persistAndSetSession(resumed);
-  }, [persistAndSetSession]);
+    void refreshSessionLeads({ silent: true });
+  }, [persistAndSetSession, refreshSessionLeads]);
 
   const stopSession = useCallback(async (): Promise<void> => {
     cancelCallCountdown();
@@ -708,14 +776,61 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
   const completeCallForDraft = useCallback(
     async (
       leadId: number,
-      clientEventId: string
+      clientEventId: string,
+      endedAtIso?: string
     ): Promise<AutoDialerSessionState | null> => {
+      const calledAt = endedAtIso || new Date().toISOString();
+      markLeadsMutated();
+      setLeadsById((prev) => {
+        const existing = prev[leadId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [leadId]: {
+            ...existing,
+            call_count: (existing.call_count ?? 0) + 1,
+            last_called_at: calledAt,
+            is_pending_call: false,
+          },
+        };
+      });
+
       const current = sessionRef.current;
       if (!current) return null;
       await clearNativeCallAttemptMetrics();
       const updated = completeCurrentCallAttempt(current, leadId, clientEventId);
       await persistAndSetSession(updated);
       return updated;
+    },
+    [persistAndSetSession]
+  );
+
+  const recordLeadCalledExternally = useCallback(
+    async (leadId: number, endedAtIso?: string): Promise<void> => {
+      const calledAt = endedAtIso || new Date().toISOString();
+      markLeadsMutated();
+      setLeadsById((prev) => {
+        const existing = prev[leadId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [leadId]: {
+            ...existing,
+            call_count: (existing.call_count ?? 0) + 1,
+            last_called_at: calledAt,
+            is_pending_call: false,
+          },
+        };
+      });
+
+      const current = sessionRef.current;
+      if (!current || (current.status !== 'active' && current.status !== 'paused')) {
+        return;
+      }
+      const updated = markLeadCalledInSession(current, leadId);
+      if (updated !== current) {
+        await persistAndSetSession(updated);
+      }
     },
     [persistAndSetSession]
   );
@@ -734,6 +849,10 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
 
   const dismissUnavailableLeadWarning = useCallback(() => {
     setUnavailableLeadWarning(null);
+  }, []);
+
+  const dismissPriorityQueueNotice = useCallback(() => {
+    setPriorityQueueNotice(null);
   }, []);
 
   const currentLead = useMemo<EmployeeLead | null>(() => {
@@ -755,10 +874,12 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
       loadingQueue,
       queueError,
       unavailableLeadWarning,
+      priorityQueueNotice,
       permissions,
       countdown,
       liveCallState,
       dismissUnavailableLeadWarning,
+      dismissPriorityQueueNotice,
       refreshPermissions,
       requestPermissions,
       openPermissionSettings,
@@ -775,6 +896,7 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
       dialCurrentLeadFallback,
       saveDraftProgress,
       completeCallForDraft,
+      recordLeadCalledExternally,
       abandonCurrentDraft,
     }),
     [
@@ -785,10 +907,12 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
       loadingQueue,
       queueError,
       unavailableLeadWarning,
+      priorityQueueNotice,
       permissions,
       countdown,
       liveCallState,
       dismissUnavailableLeadWarning,
+      dismissPriorityQueueNotice,
       refreshPermissions,
       requestPermissions,
       openPermissionSettings,
@@ -805,6 +929,7 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
       dialCurrentLeadFallback,
       saveDraftProgress,
       completeCallForDraft,
+      recordLeadCalledExternally,
       abandonCurrentDraft,
     ]
   );

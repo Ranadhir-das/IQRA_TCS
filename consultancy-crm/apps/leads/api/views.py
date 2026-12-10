@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from apps.accounts.api.permissions import IsAdminRole, IsEmployeeRole
 from apps.leads.models import Lead, LeadAssignmentHistory
 from apps.leads.services import (
+    annotate_caller_lead_priority,
     create_caller_external_lead,
     set_lead_assignment,
     update_employee_lead_lifecycle,
@@ -120,7 +121,10 @@ class LeadListCreateView(generics.ListCreateAPIView):
         else:
             # The employee scope is applied on the server and cannot be widened
             # by query parameters supplied by the client.
-            queryset = Lead.objects.filter(assigned_to=user, is_archived=False)
+            queryset = annotate_caller_lead_priority(
+                Lead.objects.filter(assigned_to=user, is_archived=False),
+                user,
+            )
 
         if "status" in filters:
             queryset = queryset.filter(status=filters["status"])
@@ -169,7 +173,10 @@ class LeadDetailView(generics.RetrieveUpdateAPIView):
         if user.is_admin:
             queryset = Lead.objects.all()
         else:
-            queryset = Lead.objects.filter(assigned_to=user, is_archived=False)
+            queryset = annotate_caller_lead_priority(
+                Lead.objects.filter(assigned_to=user, is_archived=False),
+                user,
+            )
         return queryset.select_related("assigned_to", "created_by", "import_batch")
 
 
@@ -204,8 +211,15 @@ class EmployeeLeadStatusUpdateView(APIView):
             actor=request.user,
             **serializer.validated_data,
         )
+        annotated_lead = (
+            annotate_caller_lead_priority(
+                Lead.objects.filter(pk=lead.pk),
+                request.user,
+            ).first()
+            or lead
+        )
         return Response(
-            EmployeeLeadSerializer(lead).data,
+            EmployeeLeadSerializer(annotated_lead).data,
             status=status.HTTP_200_OK,
         )
 

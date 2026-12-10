@@ -7,6 +7,8 @@ Direct ORM or SQL writes can bypass this service and its audit history.
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Count, F, IntegerField, OuterRef, Subquery, Value
+from django.db.models.functions import Coalesce
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.accounts.models import User
@@ -228,3 +230,55 @@ def create_caller_external_lead(*, actor, **fields) -> Lead:
         reason="External lead added by caller",
     )
     return lead
+
+
+def annotate_caller_lead_priority(queryset, caller):
+    """Annotate caller-scoped call counts, last-call timestamps, and latest assignment timestamp in 1 SQL query."""
+    from apps.calls.models import Call
+
+    latest_assignment_subquery = (
+        LeadAssignmentHistory.objects.filter(
+            lead_id=OuterRef("pk"),
+            new_employee_id=caller.pk,
+        )
+        .order_by("-changed_at", "-id")
+        .values("changed_at")[:1]
+    )
+    call_count_subquery = (
+        Call.objects.filter(
+            lead_id=OuterRef("pk"),
+            caller_id=caller.pk,
+        )
+        .values("lead_id")
+        .annotate(cnt=Count("id"))
+        .values("cnt")[:1]
+    )
+    last_called_at_subquery = (
+        Call.objects.filter(
+            lead_id=OuterRef("pk"),
+            caller_id=caller.pk,
+        )
+        .order_by("-ended_at", "-id")
+        .values("ended_at")[:1]
+    )
+    last_call_created_at_subquery = (
+        Call.objects.filter(
+            lead_id=OuterRef("pk"),
+            caller_id=caller.pk,
+        )
+        .order_by("-created_at", "-id")
+        .values("created_at")[:1]
+    )
+    return queryset.select_related("import_batch").annotate(
+        caller_call_count=Coalesce(
+            Subquery(call_count_subquery, output_field=IntegerField()),
+            Value(0),
+        ),
+        caller_last_called_at=Subquery(last_called_at_subquery),
+        caller_last_call_created_at=Subquery(last_call_created_at_subquery),
+        caller_assigned_at=Coalesce(
+            Subquery(latest_assignment_subquery),
+            F("import_batch__created_at"),
+            F("created_at"),
+        ),
+    )

@@ -114,6 +114,13 @@ export interface EmployeeLead {
   status: LeadStatus;
   source: LeadSource;
   is_external: boolean;
+  import_batch_id?: number | null;
+  import_batch_name?: string | null;
+  import_batch_created_at?: string | null;
+  assigned_at?: string | null;
+  call_count?: number;
+  last_called_at?: string | null;
+  is_pending_call?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -391,6 +398,7 @@ export interface AutoDialerSessionState {
   startedAtIso: string;
   updatedAtIso: string;
   eligibleStatuses: LeadStatus[];
+  includeCalledLeads?: boolean;
   queueLeadIds: number[];
   currentLeadId: number | null;
   completedLeadIds: number[];

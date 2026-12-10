@@ -866,18 +866,78 @@ export default function AutoDialerScreen() {
                   </View>
 
                   <View style={styles.leadDetailGrid}>
+                    <View style={styles.leadDetailPairRow}>
+                      <View style={styles.leadDetailCell}>
+                        <Text style={styles.leadDetailLabel}>Father&apos;s Name</Text>
+                        <Text
+                          style={[
+                            styles.leadDetailValue,
+                            !currentLead.father_name?.trim() &&
+                              styles.leadDetailValueMuted,
+                          ]}
+                        >
+                          {currentLead.father_name?.trim() || 'Not provided'}
+                        </Text>
+                      </View>
+                      <View style={styles.leadDetailCell}>
+                        <Text style={styles.leadDetailLabel}>School Name</Text>
+                        <Text
+                          style={[
+                            styles.leadDetailValue,
+                            !currentLead.school?.trim() &&
+                              styles.leadDetailValueMuted,
+                          ]}
+                        >
+                          {currentLead.school?.trim() || 'Not provided'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.leadDetailPairRow}>
+                      <View style={styles.leadDetailCell}>
+                        <Text style={styles.leadDetailLabel}>Stream</Text>
+                        <Text
+                          style={[
+                            styles.leadDetailValue,
+                            !currentLead.stream_12th?.trim() &&
+                              styles.leadDetailValueMuted,
+                          ]}
+                        >
+                          {currentLead.stream_12th?.trim() || 'Not provided'}
+                        </Text>
+                      </View>
+                      <View style={styles.leadDetailCell}>
+                        <Text style={styles.leadDetailLabel}>Course</Text>
+                        <Text style={styles.leadDetailValue}>
+                          {currentLead.course_interest?.trim() ||
+                            'General Enquiry'}
+                        </Text>
+                      </View>
+                    </View>
+
                     <View style={styles.leadDetailRow}>
-                      <Text style={styles.leadDetailLabel}>Course</Text>
-                      <Text style={styles.leadDetailValue}>
-                        {currentLead.course_interest || 'General Enquiry'}
+                      <Text style={styles.leadDetailLabel}>Address</Text>
+                      <Text
+                        style={[
+                          styles.leadDetailValue,
+                          !currentLead.address?.trim() &&
+                            styles.leadDetailValueMuted,
+                        ]}
+                      >
+                        {currentLead.address?.trim() || 'Not provided'}
                       </Text>
                     </View>
-                    <View style={styles.leadDetailRow}>
-                      <Text style={styles.leadDetailLabel}>Enquiry Details</Text>
-                      <Text style={styles.leadDetailValue}>
-                        {currentLead.enquiry_details || 'No additional enquiry notes.'}
-                      </Text>
-                    </View>
+
+                    {currentLead.enquiry_details?.trim() ? (
+                      <View style={styles.leadDetailRow}>
+                        <Text style={styles.leadDetailLabel}>
+                          Enquiry Details
+                        </Text>
+                        <Text style={styles.leadDetailValue}>
+                          {currentLead.enquiry_details.trim()}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                 </View>
 
@@ -1445,20 +1505,36 @@ const createStyles = (colors: AppColors) =>
       borderTopColor: colors.border,
       paddingTop: 12,
     },
+    leadDetailPairRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
+    leadDetailCell: {
+      flexGrow: 1,
+      flexBasis: '45%',
+      minWidth: 0,
+      gap: 2,
+    },
     leadDetailRow: {
       gap: 2,
     },
     leadDetailLabel: {
-      fontSize: 11.5,
+      fontSize: 11,
       fontWeight: '700',
       color: colors.muted,
       textTransform: 'uppercase',
+      letterSpacing: 0.3,
     },
     leadDetailValue: {
       fontSize: 14,
       fontWeight: '600',
       color: colors.text,
       lineHeight: 19,
+    },
+    leadDetailValueMuted: {
+      color: colors.muted,
+      fontWeight: '500',
     },
     pausedNoticeBox: {
       backgroundColor: colors.warningSoft,

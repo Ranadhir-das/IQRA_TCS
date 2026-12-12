@@ -34,6 +34,43 @@ def normalize_employee_notes(value):
     return value.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
+def resolve_lead_status_for_call_outcome(current_status: str, outcome_code: str) -> str:
+    """Derive the next Lead.Status when a caller logs a call outcome.
+
+    - Never downgrades a CONVERTED lead.
+    - Explicit INTERESTED / NOT_INTERESTED / CONVERTED outcomes set that status directly.
+    - Attempt or callback outcomes (NO_ANSWER, CALLBACK_REQUESTED, INVALID_NUMBER, etc.)
+      advance NEW -> CONTACTED while preserving an already-qualified INTERESTED status.
+    """
+    if current_status == Lead.Status.CONVERTED:
+        return Lead.Status.CONVERTED
+
+    normalized = (outcome_code or "").strip().upper()
+    if not normalized:
+        return (
+            Lead.Status.CONTACTED
+            if current_status == Lead.Status.NEW
+            else current_status
+        )
+
+    if normalized in {"CONVERTED", "ADMITTED", "ADMISSION_CONFIRMED"}:
+        return Lead.Status.CONVERTED
+
+    if (
+        normalized == "NOT_INTERESTED"
+        or "NOT_INTERESTED" in normalized
+        or "UNINTERESTED" in normalized
+    ):
+        return Lead.Status.NOT_INTERESTED
+
+    if normalized == "INTERESTED" or "INTERESTED" in normalized:
+        return Lead.Status.INTERESTED
+
+    if current_status == Lead.Status.NEW:
+        return Lead.Status.CONTACTED
+    return current_status
+
+
 def canonical_timestamp(value):
     return (
         value.astimezone(datetime_timezone.utc)
@@ -202,6 +239,14 @@ def submit_call(
             if existing is None:
                 raise
             return _return_existing_or_conflict(existing, fingerprint)
+
+        next_lead_status = resolve_lead_status_for_call_outcome(
+            lead.status,
+            outcome.code,
+        )
+        if next_lead_status != lead.status:
+            lead.status = next_lead_status
+            lead.save(update_fields=["status", "updated_at"])
 
         return call, True
 

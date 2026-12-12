@@ -87,9 +87,89 @@ class CallSubmissionAPITests(TestCase):
         self.assertNotIn("request_fingerprint", response.data)
         self.assertNotIn("caller", response.data)
         self.lead.refresh_from_db()
-        self.assertEqual(self.lead.status, Lead.Status.NEW)
+        self.assertEqual(self.lead.status, Lead.Status.CONTACTED)
         self.assertEqual(self.lead.assigned_to_id, self.employee.pk)
         self.assertEqual(LeadAssignmentHistory.objects.count(), before_history)
+
+    def test_call_outcome_updates_lead_status_and_preserves_higher_qualification(self):
+        self.authenticate()
+        not_interested_outcome, _ = CallOutcome.objects.get_or_create(
+            code="NOT_INTERESTED", defaults={"label": "Not interested"}
+        )
+        callback_outcome, _ = CallOutcome.objects.get_or_create(
+            code="CALLBACK_REQUESTED", defaults={"label": "Callback requested"}
+        )
+
+        # 1. NEW + CALLBACK_REQUESTED -> CONTACTED
+        lead_contacted = Lead.objects.create(
+            name="Callback Student", phone="9876508341", assigned_to=self.employee
+        )
+        resp1 = self.client.post(
+            self.url,
+            {**self.payload(lead=lead_contacted), "outcome_code": callback_outcome.code},
+            format="json",
+        )
+        self.assertEqual(resp1.status_code, 201)
+        lead_contacted.refresh_from_db()
+        self.assertEqual(lead_contacted.status, Lead.Status.CONTACTED)
+
+        # 2. CONTACTED + INTERESTED -> INTERESTED
+        resp2 = self.client.post(
+            self.url,
+            {**self.payload(lead=lead_contacted), "outcome_code": self.alternate_outcome.code},
+            format="json",
+        )
+        self.assertEqual(resp2.status_code, 201)
+        lead_contacted.refresh_from_db()
+        self.assertEqual(lead_contacted.status, Lead.Status.INTERESTED)
+
+        # 3. INTERESTED + follow-up NO_ANSWER -> stays INTERESTED (never downgraded)
+        resp3 = self.client.post(
+            self.url,
+            {**self.payload(lead=lead_contacted), "outcome_code": self.outcome.code},
+            format="json",
+        )
+        self.assertEqual(resp3.status_code, 201)
+        lead_contacted.refresh_from_db()
+        self.assertEqual(lead_contacted.status, Lead.Status.INTERESTED)
+
+        # 4. NEW + NOT_INTERESTED -> NOT_INTERESTED
+        lead_ni = Lead.objects.create(
+            name="Not Interested Student", phone="9876508342", assigned_to=self.employee
+        )
+        resp4 = self.client.post(
+            self.url,
+            {**self.payload(lead=lead_ni), "outcome_code": not_interested_outcome.code},
+            format="json",
+        )
+        self.assertEqual(resp4.status_code, 201)
+        lead_ni.refresh_from_db()
+        self.assertEqual(lead_ni.status, Lead.Status.NOT_INTERESTED)
+
+        # 5. CONVERTED lead is NEVER downgraded by any call outcome
+        lead_conv = Lead.objects.create(
+            name="Converted Student",
+            phone="9876508343",
+            assigned_to=self.employee,
+            status=Lead.Status.CONVERTED,
+        )
+        resp5 = self.client.post(
+            self.url,
+            {**self.payload(lead=lead_conv), "outcome_code": not_interested_outcome.code},
+            format="json",
+        )
+        self.assertEqual(resp5.status_code, 201)
+        lead_conv.refresh_from_db()
+        self.assertEqual(lead_conv.status, Lead.Status.CONVERTED)
+
+        # 6. Home workspace summary immediately reflects accurate lead counts
+        summary_resp = self.client.get("/api/v1/reports/employee-summary/")
+        self.assertEqual(summary_resp.status_code, 200)
+        leads_summary = summary_resp.json()["leads"]
+        self.assertEqual(leads_summary["new_count"], 1)  # self.lead untouched
+        self.assertEqual(leads_summary["interested_count"], 1)
+        self.assertEqual(leads_summary["not_interested_count"], 1)
+        self.assertEqual(leads_summary["converted_count"], 1)
 
     def test_inactive_employee_admin_and_employee_role_superuser_are_denied(self):
         inactive = User.objects.create_user(

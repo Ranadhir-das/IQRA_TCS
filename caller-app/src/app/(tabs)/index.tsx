@@ -53,6 +53,8 @@ interface DashboardStats {
   newCount: number;
   contactedCount: number;
   interestedCount: number;
+  notInterestedCount: number;
+  convertedCount: number;
   newPct: number;
   contactedPct: number;
   interestedPct: number;
@@ -75,6 +77,8 @@ export default function EmployeeHomeScreen() {
     newCount: 0,
     contactedCount: 0,
     interestedCount: 0,
+    notInterestedCount: 0,
+    convertedCount: 0,
     newPct: 0,
     contactedPct: 0,
     interestedPct: 0,
@@ -135,6 +139,8 @@ export default function EmployeeHomeScreen() {
         newCount: summary.leads.new_count,
         contactedCount: summary.leads.contacted_count,
         interestedCount: summary.leads.interested_count,
+        notInterestedCount: summary.leads.not_interested_count,
+        convertedCount: summary.leads.converted_count,
         newPct: summary.leads.pipeline_percentages.new_pct,
         contactedPct: summary.leads.pipeline_percentages.contacted_pct,
         interestedPct: summary.leads.pipeline_percentages.interested_pct,
@@ -462,7 +468,7 @@ export default function EmployeeHomeScreen() {
                   <Text style={styles.dialerDeckCount} numberOfLines={1}>
                     {hasActiveOrPausedSession
                       ? `${dialerProgress.completedCount}/${dialerProgress.totalQueued} Done`
-                      : `${stats.totalAssigned} Eligible`}
+                      : `${stats.newCount} Pending`}
                   </Text>
                 </View>
               </View>
@@ -804,9 +810,7 @@ export default function EmployeeHomeScreen() {
             <View style={styles.leadGridRow}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() =>
-                  router.push({ pathname: '/(tabs)/leads', params: { status: 'ALL' } })
-                }
+                onPress={() => router.push('/(tabs)/leads')}
                 style={({ pressed }) => [
                   styles.statCard,
                   pressed && styles.buttonPressed,
@@ -823,9 +827,7 @@ export default function EmployeeHomeScreen() {
 
               <Pressable
                 accessibilityRole="button"
-                onPress={() =>
-                  router.push({ pathname: '/(tabs)/leads', params: { status: 'NEW' } })
-                }
+                onPress={() => router.push('/(tabs)/leads')}
                 style={({ pressed }) => [
                   styles.statCard,
                   pressed && styles.buttonPressed,
@@ -848,12 +850,7 @@ export default function EmployeeHomeScreen() {
             <View style={styles.leadGridRow}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() =>
-                  router.push({
-                    pathname: '/(tabs)/leads',
-                    params: { status: 'CONTACTED' },
-                  })
-                }
+                onPress={() => router.push('/(tabs)/leads')}
                 style={({ pressed }) => [
                   styles.statCard,
                   pressed && styles.buttonPressed,
@@ -874,12 +871,7 @@ export default function EmployeeHomeScreen() {
 
               <Pressable
                 accessibilityRole="button"
-                onPress={() =>
-                  router.push({
-                    pathname: '/(tabs)/leads',
-                    params: { status: 'INTERESTED' },
-                  })
-                }
+                onPress={() => router.push('/(tabs)/leads')}
                 style={({ pressed }) => [
                   styles.statCard,
                   pressed && styles.buttonPressed,
@@ -898,6 +890,15 @@ export default function EmployeeHomeScreen() {
                 </Text>
               </Pressable>
             </View>
+
+            {stats.notInterestedCount > 0 || stats.convertedCount > 0 ? (
+              <View style={styles.closedLeadsFooterRow}>
+                <Text style={styles.closedLeadsFooterText}>
+                  Not Interested: {stats.notInterestedCount} · Converted:{' '}
+                  {stats.convertedCount}
+                </Text>
+              </View>
+            ) : null}
           </View>
 
           {/* Recently Updated Leads */}
@@ -1775,6 +1776,20 @@ const createStyles = (colors: AppColors) =>
       fontSize: 12.5,
       fontWeight: '600',
       color: colors.secondary,
+    },
+    closedLeadsFooterRow: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      alignItems: 'center',
+    },
+    closedLeadsFooterText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.muted,
     },
     buttonPressed: {
       opacity: 0.8,

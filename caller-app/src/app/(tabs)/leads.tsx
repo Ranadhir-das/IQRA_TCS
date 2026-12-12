@@ -1,12 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,7 +14,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ErrorBanner } from '../../components/ErrorBanner.tsx';
 import { LeadStatusBadge } from '../../components/LeadStatusBadge.tsx';
-import { LEAD_STATUS_FILTERS } from '../../constants/leads.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAutoDialer } from '../../context/AutoDialerContext.tsx';
@@ -23,47 +21,19 @@ import { useAssignedLeads } from '../../hooks/useAssignedLeads.ts';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue.ts';
 import { openNativeDialer } from '../../services/dialer.ts';
 import { getLastLeadMutationAt } from '../../services/leads.ts';
-import type {
-  EmployeeLead,
-  LeadSourceFilter,
-  LeadStatus,
-} from '../../types/index.ts';
+import type { EmployeeLead, LeadSourceFilter } from '../../types/index.ts';
 import { formatRelativeTime, getInitials } from '../../utils/format.ts';
 import { useResponsiveLayout } from '../../utils/responsive.ts';
-
-const VALID_STATUS_PARAMS = new Set([
-  'ALL',
-  'NEW',
-  'CONTACTED',
-  'INTERESTED',
-  'NOT_INTERESTED',
-  'CONVERTED',
-]);
 
 export default function AssignedLeadsScreen() {
   const styles = useAppStyles(createStyles);
   const { colors } = useAppTheme();
   const { session: dialerSession, progress: dialerProgress } = useAutoDialer();
-  const params = useLocalSearchParams<{ status?: string }>();
   const { horizontalPadding, contentMaxWidth, isCompact } =
     useResponsiveLayout();
 
   const [searchInput, setSearchInput] = useState('');
   const [sourceFilter, setSourceFilter] = useState<LeadSourceFilter>('ALL');
-  const [statusFilter, setStatusFilter] = useState<LeadStatus | 'ALL'>(() => {
-    const incoming = params.status?.toUpperCase();
-    if (incoming && VALID_STATUS_PARAMS.has(incoming)) {
-      return incoming as LeadStatus | 'ALL';
-    }
-    return 'ALL';
-  });
-
-  useEffect(() => {
-    const incoming = params.status?.toUpperCase();
-    if (incoming && VALID_STATUS_PARAMS.has(incoming)) {
-      setStatusFilter(incoming as LeadStatus | 'ALL');
-    }
-  }, [params.status]);
 
   const debouncedSearch = useDebouncedValue(searchInput, 300);
 
@@ -79,7 +49,7 @@ export default function AssignedLeadsScreen() {
     loadNextPage,
   } = useAssignedLeads({
     search: debouncedSearch,
-    statusFilter,
+    statusFilter: 'ALL',
     sourceFilter,
   });
 
@@ -96,13 +66,10 @@ export default function AssignedLeadsScreen() {
   );
 
   const hasActiveFilters =
-    Boolean(searchInput.trim()) ||
-    statusFilter !== 'ALL' ||
-    sourceFilter !== 'ALL';
+    Boolean(searchInput.trim()) || sourceFilter !== 'ALL';
 
   const clearFilters = () => {
     setSearchInput('');
-    setStatusFilter('ALL');
     setSourceFilter('ALL');
   };
 
@@ -383,38 +350,6 @@ export default function AssignedLeadsScreen() {
             ) : null}
           </View>
 
-          {/* Status Filter Chips */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterChipsRow}
-          >
-            {LEAD_STATUS_FILTERS.map((filterItem) => {
-              const selected = statusFilter === filterItem.id;
-              return (
-                <Pressable
-                  key={filterItem.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => setStatusFilter(filterItem.id as LeadStatus | 'ALL')}
-                  style={[
-                    styles.filterChip,
-                    selected && styles.filterChipSelected,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      selected && styles.filterChipTextSelected,
-                    ]}
-                  >
-                    {filterItem.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
           {/* Source Filter Strip (All / CRM / External) */}
           <View style={styles.sourceFilterRow}>
             {(
@@ -515,7 +450,7 @@ export default function AssignedLeadsScreen() {
               </Text>
               <Text style={styles.centerStateSubtitle}>
                 {hasActiveFilters
-                  ? 'Try adjusting your search query or status filter.'
+                  ? 'Try adjusting your search query or source filter.'
                   : 'When an administrator assigns leads to your account, they will appear here.'}
               </Text>
               {hasActiveFilters ? (

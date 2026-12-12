@@ -14,7 +14,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedBackButton } from '../components/AnimatedBackButton.tsx';
 import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { LeadStatusBadge } from '../components/LeadStatusBadge.tsx';
-import { LEAD_STATUS_META } from '../constants/leads.ts';
 import type { AppColors } from '../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../context/AppThemeContext.tsx';
 import { useAutoDialer } from '../context/AutoDialerContext.tsx';
@@ -22,16 +21,7 @@ import {
   DEFAULT_ELIGIBLE_LEAD_STATUSES,
   isLeadPendingCall,
 } from '../services/autoDialer.ts';
-import type { LeadStatus } from '../types/index.ts';
 import { formatDateTime, formatDurationSeconds } from '../utils/format.ts';
-
-const SELECTABLE_LEAD_STATUSES: LeadStatus[] = [
-  'NEW',
-  'CONTACTED',
-  'INTERESTED',
-  'NOT_INTERESTED',
-  'CONVERTED',
-];
 
 export default function AutoDialerScreen() {
   const styles = useAppStyles(createStyles);
@@ -65,9 +55,6 @@ export default function AutoDialerScreen() {
     abandonCurrentDraft,
   } = useAutoDialer();
 
-  const [selectedStatuses, setSelectedStatuses] = useState<LeadStatus[]>(
-    session?.eligibleStatuses ?? DEFAULT_ELIGIBLE_LEAD_STATUSES
-  );
   const [includeCalledLeads, setIncludeCalledLeads] = useState<boolean>(
     Boolean(session?.includeCalledLeads)
   );
@@ -107,29 +94,19 @@ export default function AutoDialerScreen() {
     ])
   );
 
-  const toggleStatusFilter = (status: LeadStatus) => {
-    setSelectedStatuses((prev) => {
-      if (prev.includes(status)) {
-        if (prev.length <= 1) return prev;
-        return prev.filter((item) => item !== status);
-      }
-      return [...prev, status];
-    });
-  };
-
   const handleStartSession = async () => {
     setDialError(null);
     setCancelNotice(null);
     setShowSkipBox(false);
     setSkipReasonInput('');
-    const created = await startNewSession(selectedStatuses, {
+    const created = await startNewSession(DEFAULT_ELIGIBLE_LEAD_STATUSES, {
       includeCalledLeads,
     });
     if (created && created.queueLeadIds.length === 0) {
       setDialError(
         includeCalledLeads
-          ? 'No assigned leads with valid phone numbers match the selected status filters.'
-          : 'No pending (uncalled) leads remain for the selected statuses. Enable "Include Already Called (Redial)" below if you want to redial previously called leads.'
+          ? 'No eligible assigned leads with valid phone numbers were found.'
+          : 'No pending (uncalled) leads remain. Enable "Include Already Called (Redial)" below if you want to redial previously called leads.'
       );
     }
   };
@@ -633,12 +610,12 @@ export default function AutoDialerScreen() {
                 ? 'Dialing Session Complete'
                 : session?.status === 'stopped'
                   ? 'Session Stopped'
-                  : 'Queue Eligibility Filters'}
+                  : 'Dialing Queue'}
             </Text>
             <Text style={styles.sessionSubtext}>
               {isQueueCompleted
-                ? `All ${progress.totalQueued} eligible leads in this session have been processed (${progress.completedCount} called, ${progress.skippedCount} skipped). Select statuses below to start a new session.`
-                : 'Priority order: Pending (uncalled) leads first → Newest assigned batch first → Status (New → Interested → Contacted).'}
+                ? `All ${progress.totalQueued} eligible leads in this session have been processed (${progress.completedCount} called, ${progress.skippedCount} skipped). Choose a queue mode below to start a new session.`
+                : 'Priority order: Pending (uncalled) leads first → Newest assigned batch first.'}
             </Text>
 
             <View style={styles.queueModeWrap}>
@@ -678,33 +655,6 @@ export default function AutoDialerScreen() {
                   Include Already Called (Redial)
                 </Text>
               </Pressable>
-            </View>
-
-            <View style={styles.statusChipsWrap}>
-              {SELECTABLE_LEAD_STATUSES.map((statusItem) => {
-                const selected = selectedStatuses.includes(statusItem);
-                return (
-                  <Pressable
-                    key={statusItem}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => toggleStatusFilter(statusItem)}
-                    style={[
-                      styles.statusChip,
-                      selected && styles.statusChipSelected,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.statusChipText,
-                        selected && styles.statusChipTextSelected,
-                      ]}
-                    >
-                      {LEAD_STATUS_META[statusItem].label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
             </View>
 
             <Pressable
@@ -1801,8 +1751,8 @@ const createStyles = (colors: AppColors) =>
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 8,
-      marginTop: 12,
-      marginBottom: 4,
+      marginTop: 14,
+      marginBottom: 14,
     },
     queueModePill: {
       paddingHorizontal: 12,

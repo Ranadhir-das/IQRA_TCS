@@ -15,6 +15,7 @@ import { AppUpdateHomeBanner } from '../../components/AppUpdateCard.tsx';
 import { BrandLogo } from '../../components/BrandLogo.tsx';
 import { ErrorBanner } from '../../components/ErrorBanner.tsx';
 import { LeadStatusBadge } from '../../components/LeadStatusBadge.tsx';
+import { PerformanceSummaryCard } from '../../components/PerformanceSummaryCard.tsx';
 import { APP_NAME } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
@@ -95,6 +96,8 @@ export default function EmployeeHomeScreen() {
     useState<EmployeeAdmissionsSummary | null>(null);
   const [recognitionSummary, setRecognitionSummary] =
     useState<EmployeeRecognitionSummary | null>(null);
+  const [serverDateYmd, setServerDateYmd] = useState<string>('');
+  const [performanceRefreshSignal, setPerformanceRefreshSignal] = useState(0);
   const lastLoadedAtRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
 
@@ -132,6 +135,13 @@ export default function EmployeeHomeScreen() {
       }
       if (recognitionData) {
         setRecognitionSummary(recognitionData);
+      }
+
+      if (summary.server_date) {
+        setServerDateYmd(summary.server_date);
+      }
+      if (isPullRefresh || hasFreshLeadMutation) {
+        setPerformanceRefreshSignal((n) => n + 1);
       }
 
       setStats({
@@ -631,6 +641,12 @@ export default function EmployeeHomeScreen() {
               </Text>
             </Pressable>
           </View>
+
+          {/* Interactive Caller Performance Widget (Today / Yesterday / Last 7d / Custom) */}
+          <PerformanceSummaryCard
+            refreshSignal={performanceRefreshSignal}
+            serverDateYmd={serverDateYmd || undefined}
+          />
 
           {/* Responsive Admission Payments Breakdown Card */}
           <Pressable

@@ -1450,3 +1450,251 @@ class EmployeeWorkspaceSummaryTests(ReportingBaseTestCase):
         health_res = self.client.get("/api/v1/health/")
         self.assertEqual(health_res.status_code, status.HTTP_200_OK)
         self.assertEqual(health_res.json(), {"status": "ok"})
+
+
+class CallerPerformanceAPITests(ReportingBaseTestCase):
+    """Exact accuracy, IST boundary, and permission tests for GET /api/v1/reports/my-performance/."""
+
+    PERF_URL = "/api/v1/reports/my-performance/"
+
+    def test_permissions_allow_employee_and_manager_and_reject_admin_or_anon(self):
+        unauth = self.client.get(self.PERF_URL)
+        self.assertEqual(unauth.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.force_authenticate(user=self.admin)
+        admin_res = self.client.get(self.PERF_URL)
+        self.assertEqual(admin_res.status_code, status.HTTP_403_FORBIDDEN)
+
+        manager = User.objects.create_user(
+            username="perf_mgr",
+            password="MgrPassword123!",
+            role=User.Role.MANAGER,
+            is_active=True,
+        )
+        self.client.force_authenticate(user=manager)
+        mgr_res = self.client.get(self.PERF_URL)
+        self.assertEqual(mgr_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(mgr_res.data["calls"]["total_calls"], 0)
+
+    def test_exact_counts_across_today_yesterday_last_7_days_and_custom_ist_bounds(self):
+        from datetime import time as dt_time
+        from decimal import Decimal
+        from apps.admissions.models import Admission
+
+        today = timezone.now().astimezone(KOLKATA_TZ).date()
+        yesterday = today - timedelta(days=1)
+        five_days_ago = today - timedelta(days=5)
+        ten_days_ago = today - timedelta(days=10)
+
+        outcome_callback, _ = CallOutcome.objects.get_or_create(
+            code="CALLBACK_REQUESTED",
+            defaults={
+                "label": "Callback Requested",
+                "is_active": True,
+                "display_order": 3,
+            },
+        )
+
+        lead_a = self._create_lead(
+            name="Student A", phone="9801000001", assigned_to=self.emp_alice
+        )
+        lead_b = self._create_lead(
+            name="Student B", phone="9801000002", assigned_to=self.emp_alice
+        )
+        lead_bob = self._create_lead(
+            name="Bob Student", phone="9801000003", assigned_to=self.emp_bob
+        )
+
+        # Today calls for Alice:
+        # 1) Lead A - Interested, 180s (connected) at 00:05 IST (boundary check!)
+        # 2) Lead A - Callback, 60s (connected) at 14:00 IST (same lead -> unique_leads=2 total)
+        # 3) Lead B - No Answer, 0s (not connected) at 18:30 IST
+        today_early = datetime.combine(today, dt_time(0, 5), tzinfo=KOLKATA_TZ)
+        today_afternoon = datetime.combine(today, dt_time(14, 0), tzinfo=KOLKATA_TZ)
+        today_evening = datetime.combine(today, dt_time(18, 30), tzinfo=KOLKATA_TZ)
+
+        self._create_call(
+            lead=lead_a,
+            caller=self.emp_alice,
+            outcome=self.outcome_interested,
+            started_at=today_early,
+            duration_seconds=180,
+        )
+        self._create_call(
+            lead=lead_a,
+            caller=self.emp_alice,
+            outcome=outcome_callback,
+            started_at=today_afternoon,
+            duration_seconds=60,
+        )
+        self._create_call(
+            lead=lead_b,
+            caller=self.emp_alice,
+            outcome=self.outcome_no_answer,
+            started_at=today_evening,
+            duration_seconds=0,
+        )
+
+        # Yesterday call for Alice at 23:55 IST (must be in yesterday, NOT today!)
+        yest_late = datetime.combine(yesterday, dt_time(23, 55), tzinfo=KOLKATA_TZ)
+        self._create_call(
+            lead=lead_b,
+            caller=self.emp_alice,
+            outcome=self.outcome_interested,
+            started_at=yest_late,
+            duration_seconds=300,
+        )
+
+        # 5 days ago call for Alice (inside last_7_days)
+        five_ago_noon = datetime.combine(five_days_ago, dt_time(12, 0), tzinfo=KOLKATA_TZ)
+        self._create_call(
+            lead=lead_a,
+            caller=self.emp_alice,
+            outcome=self.outcome_no_answer,
+            started_at=five_ago_noon,
+            duration_seconds=45,
+        )
+
+        # 10 days ago call for Alice (outside last_7_days, inside custom)
+        ten_ago_noon = datetime.combine(ten_days_ago, dt_time(12, 0), tzinfo=KOLKATA_TZ)
+        self._create_call(
+            lead=lead_b,
+            caller=self.emp_alice,
+            outcome=self.outcome_interested,
+            started_at=ten_ago_noon,
+            duration_seconds=200,
+        )
+
+        # Bob's call today (must NEVER leak into Alice's metrics)
+        self._create_call(
+            lead=lead_bob,
+            caller=self.emp_bob,
+            outcome=self.outcome_interested,
+            started_at=today_afternoon,
+            duration_seconds=999,
+        )
+
+        # Confirmed admission today + cancelled admission today (only confirmed counts)
+        Admission.objects.create(
+            source_type=Admission.SourceType.LEAD,
+            lead=lead_a,
+            caller=self.emp_alice,
+            caller_username_snapshot=self.emp_alice.username,
+            caller_name_snapshot=self.emp_alice.get_full_name() or self.emp_alice.username,
+            student_name="Student A",
+            student_phone="9801000001",
+            course_name="B.Tech",
+            admission_date=today,
+            caller_amount=Decimal("2500.00"),
+            status=Admission.Status.CONFIRMED,
+            created_by=self.admin,
+        )
+        Admission.objects.create(
+            source_type=Admission.SourceType.LEAD,
+            lead=lead_b,
+            caller=self.emp_alice,
+            caller_username_snapshot=self.emp_alice.username,
+            caller_name_snapshot=self.emp_alice.get_full_name() or self.emp_alice.username,
+            student_name="Student B",
+            student_phone="9801000002",
+            course_name="MBA",
+            admission_date=today,
+            caller_amount=Decimal("1000.00"),
+            status=Admission.Status.CANCELLED,
+            payout_status=Admission.PayoutStatus.CANCELLED,
+            created_by=self.admin,
+        )
+
+        self.client.force_authenticate(user=self.emp_alice)
+
+        # 1. TODAY (default)
+        today_res = self.client.get(self.PERF_URL, {"preset": "today"})
+        self.assertEqual(today_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(today_res.data["period"]["date_from"], today.isoformat())
+        self.assertEqual(today_res.data["period"]["date_to"], today.isoformat())
+        self.assertEqual(today_res.data["period"]["day_count"], 1)
+        tc = today_res.data["calls"]
+        self.assertEqual(tc["total_calls"], 3)
+        self.assertEqual(tc["unique_leads_called"], 2)
+        self.assertEqual(tc["connected_calls"], 2)
+        self.assertEqual(tc["unconnected_calls"], 1)
+        self.assertEqual(tc["connect_rate_pct"], 67)
+        self.assertEqual(tc["total_duration_seconds"], 240)
+        self.assertEqual(tc["average_duration_seconds"], 80)
+        self.assertEqual(tc["average_connected_duration_seconds"], 120)
+        self.assertEqual(tc["longest_call_seconds"], 180)
+        self.assertEqual(tc["interested_calls"], 1)
+        self.assertEqual(tc["callback_calls"], 1)
+        self.assertEqual(today_res.data["activity"]["admissions_count"], 1)
+
+        # 2. YESTERDAY
+        yest_res = self.client.get(self.PERF_URL, {"preset": "yesterday"})
+        self.assertEqual(yest_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(yest_res.data["period"]["date_from"], yesterday.isoformat())
+        self.assertEqual(yest_res.data["period"]["date_to"], yesterday.isoformat())
+        self.assertEqual(yest_res.data["calls"]["total_calls"], 1)
+        self.assertEqual(yest_res.data["calls"]["total_duration_seconds"], 300)
+        self.assertEqual(yest_res.data["calls"]["longest_call_seconds"], 300)
+        self.assertEqual(yest_res.data["calls"]["connect_rate_pct"], 100)
+        self.assertEqual(yest_res.data["activity"]["admissions_count"], 0)
+
+        # 3. LAST 7 DAYS (inclusive: today - 6d .. today -> 7 contiguous daily rows)
+        seven_res = self.client.get(self.PERF_URL, {"preset": "last_7_days"})
+        self.assertEqual(seven_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(seven_res.data["period"]["day_count"], 7)
+        self.assertEqual(len(seven_res.data["calls"]["daily_breakdown"]), 7)
+        self.assertEqual(seven_res.data["calls"]["total_calls"], 5)
+        self.assertEqual(seven_res.data["calls"]["total_duration_seconds"], 585)
+        self.assertEqual(seven_res.data["calls"]["longest_call_seconds"], 300)
+
+        # 4. CUSTOM RANGE covering 10 days ago through yesterday
+        custom_res = self.client.get(
+            self.PERF_URL,
+            {
+                "preset": "custom",
+                "date_from": ten_days_ago.isoformat(),
+                "date_to": yesterday.isoformat(),
+            },
+        )
+        self.assertEqual(custom_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(custom_res.data["period"]["day_count"], 10)
+        self.assertEqual(custom_res.data["calls"]["total_calls"], 3)
+        self.assertEqual(custom_res.data["calls"]["total_duration_seconds"], 545)
+
+    def test_validation_rejects_invalid_ranges_and_unknown_filters(self):
+        self.client.force_authenticate(user=self.emp_alice)
+
+        # Custom without dates
+        self.assertEqual(
+            self.client.get(self.PERF_URL, {"preset": "custom"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        # Reversed dates
+        self.assertEqual(
+            self.client.get(
+                self.PERF_URL,
+                {"preset": "custom", "date_from": "2026-12-15", "date_to": "2026-12-10"},
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        # Exceeding 366 days
+        self.assertEqual(
+            self.client.get(
+                self.PERF_URL,
+                {"preset": "custom", "date_from": "2024-01-01", "date_to": "2026-12-15"},
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        # Mixing fixed preset with date_from
+        self.assertEqual(
+            self.client.get(
+                self.PERF_URL,
+                {"preset": "today", "date_from": "2026-12-15"},
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        # IDOR probe with employee_id
+        self.assertEqual(
+            self.client.get(self.PERF_URL, {"employee_id": self.emp_bob.id}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )

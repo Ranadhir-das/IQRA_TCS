@@ -378,3 +378,60 @@ class EmployeeWorkspaceSummaryFilterSerializer(serializers.Serializer):
         max_length=50,
         validators=[OUTCOME_CODE_VALIDATOR],
     )
+
+
+class CallerPerformanceFilterSerializer(serializers.Serializer):
+    """Query parameter validator for GET /api/v1/reports/my-performance/."""
+
+    PRESET_CHOICES = (
+        ("today", "Today"),
+        ("yesterday", "Yesterday"),
+        ("last_7_days", "Last 7 Days"),
+        ("last_30_days", "Last 30 Days"),
+        ("custom", "Custom"),
+    )
+
+    preset = serializers.ChoiceField(choices=PRESET_CHOICES, required=False)
+    date_from = StrictIsoDateField(required=False)
+    date_to = StrictIsoDateField(required=False)
+
+    allowed_fields = frozenset({"preset", "date_from", "date_to"})
+
+    def validate(self, attrs):
+        unknown = set(self.initial_data) - self.allowed_fields
+        if unknown:
+            raise serializers.ValidationError(
+                {field: "This filter is not supported." for field in sorted(unknown)}
+            )
+        preset = attrs.get("preset")
+        start = attrs.get("date_from")
+        end = attrs.get("date_to")
+
+        if preset == "custom" and start is None and end is None:
+            raise serializers.ValidationError(
+                {"date_from": "Select a start date for a custom date range."}
+            )
+        if preset and preset != "custom" and (start is not None or end is not None):
+            raise serializers.ValidationError(
+                {
+                    "preset": (
+                        "Do not combine date_from/date_to with a fixed preset; use preset=custom."
+                    )
+                }
+            )
+        if start and end:
+            if start > end:
+                raise serializers.ValidationError(
+                    {"date_to": "Must be greater than or equal to date_from."}
+                )
+            max_days = int(getattr(settings, "REPORT_MAX_DATE_RANGE_DAYS", 366))
+            inclusive_days = (end - start).days + 1
+            if inclusive_days > max_days:
+                raise serializers.ValidationError(
+                    {
+                        "date_to": (
+                            f"Date range cannot exceed {max_days} calendar days."
+                        )
+                    }
+                )
+        return attrs

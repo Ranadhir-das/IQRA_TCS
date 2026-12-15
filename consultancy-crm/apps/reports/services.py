@@ -9,6 +9,7 @@ from django.db.models import (
     Count,
     Exists,
     IntegerField,
+    Max,
     OuterRef,
     Q,
     QuerySet,
@@ -1082,4 +1083,282 @@ def build_employee_workspace_summary(
             "average_duration_seconds": average_duration_seconds,
         },
         "recent_leads_qs": recent_leads_qs,
+    }
+
+
+CALLER_PERFORMANCE_PRESETS = frozenset(
+    {"today", "yesterday", "last_7_days", "last_30_days", "custom"}
+)
+
+
+def resolve_caller_performance_period(
+    *,
+    preset: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    """Resolve caller performance date filter into exact Asia/Kolkata half-open bounds.
+
+    Calendar presets (in Asia/Kolkata):
+    - ``today``: [today, today] (1 day)
+    - ``yesterday``: [today - 1d, today - 1d] (1 day)
+    - ``last_7_days``: [today - 6d, today] (7 inclusive calendar days)
+    - ``last_30_days``: [today - 29d, today] (30 inclusive calendar days)
+    - ``custom``: [date_from, date_to] inclusive
+    """
+    today_local = timezone.now().astimezone(KOLKATA_TZ).date()
+
+    normalized_preset = (preset or "").strip().lower()
+    if not normalized_preset:
+        normalized_preset = (
+            "custom" if (date_from is not None or date_to is not None) else "today"
+        )
+
+    if normalized_preset == "today":
+        resolved_from = today_local
+        resolved_to = today_local
+    elif normalized_preset == "yesterday":
+        yesterday = today_local - timedelta(days=1)
+        resolved_from = yesterday
+        resolved_to = yesterday
+    elif normalized_preset == "last_7_days":
+        resolved_from = today_local - timedelta(days=6)
+        resolved_to = today_local
+    elif normalized_preset == "last_30_days":
+        resolved_from = today_local - timedelta(days=29)
+        resolved_to = today_local
+    else:
+        normalized_preset = "custom"
+        resolved_from = date_from if date_from is not None else (date_to or today_local)
+        resolved_to = date_to if date_to is not None else resolved_from
+
+    start_dt, _ = kolkata_day_bounds(resolved_from)
+    _, end_exclusive_dt = kolkata_day_bounds(resolved_to)
+    day_count = (resolved_to - resolved_from).days + 1
+
+    return {
+        "timezone": "Asia/Kolkata",
+        "server_date": today_local,
+        "preset": normalized_preset,
+        "date_from": resolved_from,
+        "date_to": resolved_to,
+        "day_count": day_count,
+        "start_dt": start_dt,
+        "end_exclusive_dt": end_exclusive_dt,
+    }
+
+
+def build_caller_performance_report(
+    *,
+    employee: User,
+    preset: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    """Compute exact, server-authoritative calling performance metrics for one caller."""
+    from apps.admissions.models import Admission
+
+    period = resolve_caller_performance_period(
+        preset=preset,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    start_dt = period["start_dt"]
+    end_exclusive_dt = period["end_exclusive_dt"]
+    resolved_from = period["date_from"]
+    resolved_to = period["date_to"]
+    day_count = period["day_count"]
+
+    # 1. Exact call summary for the authenticated caller within [start_dt, end_exclusive_dt)
+    calls_qs = Call.objects.filter(
+        caller=employee,
+        started_at__gte=start_dt,
+        started_at__lt=end_exclusive_dt,
+    )
+
+    call_agg = calls_qs.aggregate(
+        total_calls=Count("id"),
+        unique_leads_called=Count("lead_id", distinct=True),
+        connected_calls=Count("id", filter=Q(duration_seconds__gt=0)),
+        unconnected_calls=Count("id", filter=Q(duration_seconds=0)),
+        total_duration_seconds=Coalesce(
+            Sum("duration_seconds"),
+            0,
+            output_field=IntegerField(),
+        ),
+        longest_call_seconds=Coalesce(
+            Max("duration_seconds"),
+            0,
+            output_field=IntegerField(),
+        ),
+        interested_calls=Count(
+            "id",
+            filter=Q(outcome_code_snapshot="INTERESTED"),
+        ),
+        callback_calls=Count(
+            "id",
+            filter=Q(outcome_code_snapshot="CALLBACK_REQUESTED"),
+        ),
+    )
+
+    total_calls = int(call_agg["total_calls"] or 0)
+    unique_leads_called = int(call_agg["unique_leads_called"] or 0)
+    connected_calls = int(call_agg["connected_calls"] or 0)
+    unconnected_calls = int(call_agg["unconnected_calls"] or 0)
+    total_duration_seconds = int(call_agg["total_duration_seconds"] or 0)
+    longest_call_seconds = int(call_agg["longest_call_seconds"] or 0)
+    interested_calls = int(call_agg["interested_calls"] or 0)
+    callback_calls = int(call_agg["callback_calls"] or 0)
+
+    average_duration_seconds = (
+        round(total_duration_seconds / total_calls) if total_calls > 0 else 0
+    )
+    average_connected_duration_seconds = (
+        round(total_duration_seconds / connected_calls) if connected_calls > 0 else 0
+    )
+    connect_rate_pct = (
+        round((connected_calls / total_calls) * 100) if total_calls > 0 else 0
+    )
+
+    # 2. Outcome breakdown sorted by call count desc
+    outcome_rows = list(
+        calls_qs.values("outcome_code_snapshot", "outcome_label_snapshot")
+        .annotate(
+            count=Count("id"),
+            total_duration_seconds=Coalesce(
+                Sum("duration_seconds"),
+                0,
+                output_field=IntegerField(),
+            ),
+        )
+        .order_by("-count", "outcome_code_snapshot", "outcome_label_snapshot")
+    )
+    by_outcome = [
+        {
+            "outcome_code": row["outcome_code_snapshot"],
+            "outcome_label": row["outcome_label_snapshot"] or row["outcome_code_snapshot"],
+            "count": int(row["count"] or 0),
+            "total_duration_seconds": int(row["total_duration_seconds"] or 0),
+            "percentage": (
+                round((int(row["count"] or 0) / total_calls) * 100)
+                if total_calls > 0
+                else 0
+            ),
+        }
+        for row in outcome_rows
+    ]
+
+    # 3. Daily breakdown in Asia/Kolkata calendar days
+    trend_rows = list(
+        calls_qs.annotate(local_date=TruncDate("started_at", tzinfo=KOLKATA_TZ))
+        .values("local_date")
+        .annotate(
+            total_calls=Count("id"),
+            connected_calls=Count("id", filter=Q(duration_seconds__gt=0)),
+            unique_leads_called=Count("lead_id", distinct=True),
+            total_duration_seconds=Coalesce(
+                Sum("duration_seconds"),
+                0,
+                output_field=IntegerField(),
+            ),
+        )
+        .order_by("local_date")
+    )
+    trend_by_date = {
+        row["local_date"]: {
+            "date": row["local_date"].isoformat(),
+            "total_calls": int(row["total_calls"] or 0),
+            "connected_calls": int(row["connected_calls"] or 0),
+            "unique_leads_called": int(row["unique_leads_called"] or 0),
+            "total_duration_seconds": int(row["total_duration_seconds"] or 0),
+        }
+        for row in trend_rows
+        if row["local_date"] is not None
+    }
+
+    if day_count <= 31:
+        daily_breakdown = []
+        cursor = resolved_from
+        while cursor <= resolved_to:
+            daily_breakdown.append(
+                trend_by_date.get(
+                    cursor,
+                    {
+                        "date": cursor.isoformat(),
+                        "total_calls": 0,
+                        "connected_calls": 0,
+                        "unique_leads_called": 0,
+                        "total_duration_seconds": 0,
+                    },
+                )
+            )
+            cursor += timedelta(days=1)
+    else:
+        daily_breakdown = [
+            trend_by_date[d] for d in sorted(trend_by_date.keys())
+        ]
+
+    # 4. Follow-ups, external leads & confirmed admissions in the exact same period
+    followup_agg = FollowUp.objects.filter(owner=employee).aggregate(
+        scheduled=Count(
+            "id",
+            filter=Q(created_at__gte=start_dt, created_at__lt=end_exclusive_dt),
+        ),
+        completed=Count(
+            "id",
+            filter=Q(
+                status=FollowUp.Status.COMPLETED,
+                completed_at__gte=start_dt,
+                completed_at__lt=end_exclusive_dt,
+            ),
+        ),
+    )
+
+    external_leads_added = Lead.objects.filter(
+        assigned_to=employee,
+        source=Lead.Source.EXTERNAL,
+        is_archived=False,
+        created_at__gte=start_dt,
+        created_at__lt=end_exclusive_dt,
+    ).count()
+
+    admissions_count = Admission.objects.filter(
+        caller=employee,
+        status=Admission.Status.CONFIRMED,
+        admission_date__gte=resolved_from,
+        admission_date__lte=resolved_to,
+    ).count()
+
+    return {
+        "period": {
+            "timezone": period["timezone"],
+            "server_date": period["server_date"].isoformat(),
+            "preset": period["preset"],
+            "date_from": resolved_from.isoformat(),
+            "date_to": resolved_to.isoformat(),
+            "day_count": day_count,
+            "start_at": start_dt.isoformat(),
+            "end_exclusive_at": end_exclusive_dt.isoformat(),
+        },
+        "calls": {
+            "total_calls": total_calls,
+            "unique_leads_called": unique_leads_called,
+            "connected_calls": connected_calls,
+            "unconnected_calls": unconnected_calls,
+            "connect_rate_pct": connect_rate_pct,
+            "total_duration_seconds": total_duration_seconds,
+            "average_duration_seconds": average_duration_seconds,
+            "average_connected_duration_seconds": average_connected_duration_seconds,
+            "longest_call_seconds": longest_call_seconds,
+            "interested_calls": interested_calls,
+            "callback_calls": callback_calls,
+            "by_outcome": by_outcome,
+            "daily_breakdown": daily_breakdown,
+        },
+        "activity": {
+            "followups_scheduled": int(followup_agg["scheduled"] or 0),
+            "followups_completed": int(followup_agg["completed"] or 0),
+            "external_leads_added": int(external_leads_added),
+            "admissions_count": int(admissions_count),
+        },
     }

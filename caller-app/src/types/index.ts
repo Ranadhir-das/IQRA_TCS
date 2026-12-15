@@ -685,3 +685,63 @@ export interface RecordingSyncConfig {
   folderName: string | null;
   folderWritable: boolean;
 }
+
+// ─── Caller Performance Analytics ───────────────────────────────────────────
+
+export type PerformancePreset = 'today' | 'yesterday' | 'last_7_days' | 'custom';
+
+export interface PerformanceQueryParams {
+  preset: PerformancePreset;
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface CallerPerformanceOutcomeItem {
+  outcome_code: string;
+  outcome_label: string;
+  count: number;
+  total_duration_seconds: number;
+  percentage: number;
+}
+
+export interface CallerPerformanceDailyItem {
+  date: string;
+  total_calls: number;
+  connected_calls: number;
+  unique_leads_called: number;
+  total_duration_seconds: number;
+}
+
+export interface CallerPerformanceResponse {
+  period: {
+    timezone: string;
+    server_date: string;
+    preset: string;
+    date_from: string;
+    date_to: string;
+    day_count: number;
+    start_at: string;
+    end_exclusive_at: string;
+  };
+  calls: {
+    total_calls: number;
+    unique_leads_called: number;
+    connected_calls: number;
+    unconnected_calls: number;
+    connect_rate_pct: number;
+    total_duration_seconds: number;
+    average_duration_seconds: number;
+    average_connected_duration_seconds: number;
+    longest_call_seconds: number;
+    interested_calls: number;
+    callback_calls: number;
+    by_outcome: CallerPerformanceOutcomeItem[];
+    daily_breakdown: CallerPerformanceDailyItem[];
+  };
+  activity: {
+    followups_scheduled: number;
+    followups_completed: number;
+    external_leads_added: number;
+    admissions_count: number;
+  };
+}

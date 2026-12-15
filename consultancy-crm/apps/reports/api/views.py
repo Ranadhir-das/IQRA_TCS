@@ -17,6 +17,7 @@ from apps.reports.exporters import (
     sanitize_filename,
 )
 from apps.reports.services import (
+    build_caller_performance_report,
     build_dashboard_summary,
     build_employee_performance_queryset,
     build_employee_workspace_summary,
@@ -26,6 +27,7 @@ from apps.reports.services import (
 )
 
 from .serializers import (
+    CallerPerformanceFilterSerializer,
     DashboardFilterSerializer,
     EmployeePerformanceFilterSerializer,
     EmployeePerformanceSerializer,
@@ -221,3 +223,28 @@ class EmployeeWorkspaceSummaryView(APIView):
             many=True,
         ).data
         return Response(summary, status=status.HTTP_200_OK)
+
+
+class CallerPerformanceView(APIView):
+    """GET /api/v1/reports/my-performance/ — Date-filtered performance analytics for the authenticated caller."""
+
+    permission_classes = [IsAuthenticated, IsEmployeeRole]
+    allowed_query_params = frozenset({"preset", "date_from", "date_to", "format"})
+    filter_params = frozenset({"preset", "date_from", "date_to"})
+
+    def get(self, request):
+        raw_filters = _extract_single_value_query_params(
+            request,
+            allowed_query_params=self.allowed_query_params,
+            filter_params=self.filter_params,
+        )
+        serializer = CallerPerformanceFilterSerializer(data=raw_filters)
+        serializer.is_valid(raise_exception=True)
+
+        payload = build_caller_performance_report(
+            employee=request.user,
+            preset=serializer.validated_data.get("preset"),
+            date_from=serializer.validated_data.get("date_from"),
+            date_to=serializer.validated_data.get("date_to"),
+        )
+        return Response(payload, status=status.HTTP_200_OK)

@@ -133,6 +133,7 @@ function RootNavigator() {
           <Stack.Screen name="peer-appreciation" />
           <Stack.Screen name="admissions" />
           <Stack.Screen name="recognition" />
+          <Stack.Screen name="performance" />
           <Stack.Screen name="recording-sync" />
         </Stack.Protected>
       </Stack>

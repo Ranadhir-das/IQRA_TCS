@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     AdminDashboardSummaryView,
+    CallerPerformanceView,
     EmployeePerformanceReportView,
     EmployeeWorkspaceSummaryView,
     ReportExportView,
@@ -22,6 +23,11 @@ urlpatterns = [
         "employee-summary/",
         EmployeeWorkspaceSummaryView.as_view(),
         name="report-employee-workspace-summary",
+    ),
+    path(
+        "my-performance/",
+        CallerPerformanceView.as_view(),
+        name="report-caller-performance",
     ),
     path(
         "export/",

@@ -10,9 +10,81 @@ import type {
 import { toExplicitOffsetIsoString } from '../utils/format.ts';
 import { isValidUuid } from '../utils/idempotency.ts';
 import { apiRequest, apiRequestWithStatus } from './api.ts';
+import {
+  deleteSecureStoreItem,
+  getSecureStoreItem,
+  setSecureStoreItem,
+} from './secureStorage.ts';
 
 export const MAX_CALL_DURATION_SECONDS = 86_400; // 24 hours per backend MAX_CALL_DURATION
 export const MAX_EMPLOYEE_NOTES_LENGTH = 5_000;
+export const CALL_OUTCOMES_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const CALL_OUTCOMES_STORAGE_KEY = 'iqra_tcs_active_call_outcomes_cache_v1';
+
+let cachedActiveOutcomes: CallOutcome[] | null = null;
+let cachedActiveOutcomesAtMs = 0;
+let inFlightOutcomesPromise: Promise<CallOutcome[]> | null = null;
+
+function normalizeAndSortActiveOutcomes(rawItems: unknown[]): CallOutcome[] {
+  return rawItems
+    .map(sanitizeCallOutcome)
+    .filter((item) => item.is_active && Boolean(item.code))
+    .sort((a, b) => {
+      if (a.display_order !== b.display_order) {
+        return a.display_order - b.display_order;
+      }
+      const labelCompare = a.label.localeCompare(b.label);
+      if (labelCompare !== 0) return labelCompare;
+      return a.id - b.id;
+    });
+}
+
+export function getCachedActiveCallOutcomes(): CallOutcome[] | null {
+  return cachedActiveOutcomes && cachedActiveOutcomes.length > 0
+    ? [...cachedActiveOutcomes]
+    : null;
+}
+
+export function clearCallOutcomesCache(): void {
+  cachedActiveOutcomes = null;
+  cachedActiveOutcomesAtMs = 0;
+  inFlightOutcomesPromise = null;
+  void deleteSecureStoreItem(CALL_OUTCOMES_STORAGE_KEY);
+}
+
+async function readPersistedCallOutcomes(): Promise<CallOutcome[] | null> {
+  try {
+    const raw = await getSecureStoreItem(CALL_OUTCOMES_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as Record<string, unknown>).items)
+        ? ((parsed as Record<string, unknown>).items as unknown[])
+        : [];
+    const normalized = normalizeAndSortActiveOutcomes(rawList);
+    return normalized.length > 0 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+async function persistCallOutcomes(outcomes: CallOutcome[]): Promise<void> {
+  if (outcomes.length === 0) return;
+  try {
+    await setSecureStoreItem(
+      CALL_OUTCOMES_STORAGE_KEY,
+      JSON.stringify({
+        cachedAtMs: Date.now(),
+        items: outcomes,
+      })
+    );
+  } catch {
+    // Non-fatal: in-memory cache still works if native secure storage is unavailable (e.g. Node tests).
+  }
+}
 
 function sanitizeCallOutcome(raw: unknown): CallOutcome {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -60,35 +132,81 @@ function sanitizeCallHistoryItem(raw: unknown): CallHistoryItem {
 /**
  * Loads active call outcomes configured by administrators from `GET /api/v1/call-outcomes/`.
  * Filters to `is_active === true` and sorts by `(display_order, label, id)`.
+ *
+ * Uses a 10-minute in-memory cache + single-flight deduplication so rapid sequential
+ * Auto Dialer calls do not refetch near-static outcomes on every call. If a refresh fails
+ * (e.g. transient offline or HTTP 429), falls back to the last verified in-memory or
+ * persisted outcomes so the caller is never blocked from saving a call outcome.
  */
 export async function fetchActiveCallOutcomes(
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: { forceRefresh?: boolean } = {}
 ): Promise<CallOutcome[]> {
-  const response = await apiRequest<unknown>('/call-outcomes/', {
-    method: 'GET',
-    auth: true,
-    signal,
-  });
+  const forceRefresh = Boolean(options.forceRefresh);
+  const now = Date.now();
 
-  const rawItems: unknown[] = Array.isArray(response)
-    ? response
-    : response &&
-        typeof response === 'object' &&
-        Array.isArray((response as Record<string, unknown>).results)
-      ? ((response as Record<string, unknown>).results as unknown[])
-      : [];
+  if (
+    !forceRefresh &&
+    cachedActiveOutcomes &&
+    cachedActiveOutcomes.length > 0 &&
+    now - cachedActiveOutcomesAtMs < CALL_OUTCOMES_CACHE_TTL_MS
+  ) {
+    return [...cachedActiveOutcomes];
+  }
 
-  return rawItems
-    .map(sanitizeCallOutcome)
-    .filter((item) => item.is_active && Boolean(item.code))
-    .sort((a, b) => {
-      if (a.display_order !== b.display_order) {
-        return a.display_order - b.display_order;
+  if (inFlightOutcomesPromise && !forceRefresh) {
+    return inFlightOutcomesPromise;
+  }
+
+  const requestPromise = (async (): Promise<CallOutcome[]> => {
+    try {
+      const response = await apiRequest<unknown>('/call-outcomes/', {
+        method: 'GET',
+        auth: true,
+        signal,
+      });
+
+      const rawItems: unknown[] = Array.isArray(response)
+        ? response
+        : response &&
+            typeof response === 'object' &&
+            Array.isArray((response as Record<string, unknown>).results)
+          ? ((response as Record<string, unknown>).results as unknown[])
+          : [];
+
+      const normalized = normalizeAndSortActiveOutcomes(rawItems);
+      cachedActiveOutcomes = normalized;
+      cachedActiveOutcomesAtMs = Date.now();
+      await persistCallOutcomes(normalized);
+      return [...normalized];
+    } catch (err) {
+      if (signal?.aborted) {
+        throw err;
       }
-      const labelCompare = a.label.localeCompare(b.label);
-      if (labelCompare !== 0) return labelCompare;
-      return a.id - b.id;
-    });
+      if (cachedActiveOutcomes && cachedActiveOutcomes.length > 0) {
+        return [...cachedActiveOutcomes];
+      }
+      const persisted = await readPersistedCallOutcomes();
+      if (persisted && persisted.length > 0) {
+        cachedActiveOutcomes = persisted;
+        // Keep cachedActiveOutcomesAtMs stale so the next healthy call refreshes from server
+        return [...persisted];
+      }
+      throw err;
+    }
+  })();
+
+  if (!forceRefresh) {
+    inFlightOutcomesPromise = requestPromise;
+  }
+
+  try {
+    return await requestPromise;
+  } finally {
+    if (inFlightOutcomesPromise === requestPromise) {
+      inFlightOutcomesPromise = null;
+    }
+  }
 }
 
 /**

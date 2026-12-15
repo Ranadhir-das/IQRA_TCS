@@ -23,6 +23,7 @@ import {
   MAX_EMPLOYEE_NOTES_LENGTH,
   computeCallTimestampsFromDuration,
   fetchActiveCallOutcomes,
+  getCachedActiveCallOutcomes,
   submitCallOutcome,
 } from '../services/calls.ts';
 import { markLeadsMutated } from '../services/leads.ts';
@@ -136,8 +137,12 @@ export default function LogCallScreen() {
       activeDraft?.durationSource === 'MANUAL_CORRECTION'
   );
 
-  const [outcomes, setOutcomes] = useState<CallOutcome[]>([]);
-  const [loadingOutcomes, setLoadingOutcomes] = useState(true);
+  const [outcomes, setOutcomes] = useState<CallOutcome[]>(
+    () => getCachedActiveCallOutcomes() ?? []
+  );
+  const [loadingOutcomes, setLoadingOutcomes] = useState<boolean>(
+    () => !getCachedActiveCallOutcomes()
+  );
   const [outcomesError, setOutcomesError] = useState<string | null>(null);
 
   const [selectedOutcomeCode, setSelectedOutcomeCode] = useState<string>(
@@ -202,25 +207,33 @@ export default function LogCallScreen() {
     }
   }, [activeDraft, leadId, selectedOutcomeCode, employeeNotes]);
 
-  const loadOutcomes = useCallback(async () => {
-    setLoadingOutcomes(true);
+  const loadOutcomes = useCallback(async (forceRefresh = false) => {
+    const cached = !forceRefresh ? getCachedActiveCallOutcomes() : null;
+    if (!cached) {
+      setLoadingOutcomes(true);
+    }
     setOutcomesError(null);
     try {
-      const list = await fetchActiveCallOutcomes();
+      const list = await fetchActiveCallOutcomes(undefined, { forceRefresh });
       setOutcomes(list);
     } catch (err) {
-      setOutcomesError(
-        err instanceof Error
-          ? err.message
-          : 'Could not load call outcomes. Please retry.'
-      );
+      const fallback = getCachedActiveCallOutcomes();
+      if (fallback && fallback.length > 0) {
+        setOutcomes(fallback);
+      } else {
+        setOutcomesError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load call outcomes. Please retry.'
+        );
+      }
     } finally {
       setLoadingOutcomes(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadOutcomes();
+    void loadOutcomes(false);
   }, [loadOutcomes]);
 
   const parsedMinutes = Number(durationMinutes || '0');
@@ -929,7 +942,7 @@ export default function LogCallScreen() {
             <ErrorBanner
               message={outcomesError}
               actionLabel="Retry"
-              onAction={() => void loadOutcomes()}
+              onAction={() => void loadOutcomes(true)}
             />
           ) : outcomes.length === 0 ? (
             <Text style={styles.emptyOutcomesText}>

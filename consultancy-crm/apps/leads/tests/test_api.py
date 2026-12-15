@@ -1312,3 +1312,165 @@ class LeadLifecycleConcurrencyTests(
         self.lead.refresh_from_db()
         self.assertEqual(self.lead.assigned_to, self.other_employee)
         self.assertEqual(self.lead.status, Lead.Status.NEW)
+
+
+class CallerDialerQueueAPITests(TestCase):
+    """Tests for GET /api/v1/leads/dialer-queue/ and DRF throttle configuration."""
+
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.calls.models import Call, CallOutcome
+        from apps.leads.models import LeadImportBatch
+
+        self.client = APIClient()
+        self.admin = _make_user("dq_admin", User.Role.ADMIN)
+        self.employee = _make_user("dq_employee", User.Role.EMPLOYEE)
+        self.manager = _make_user("dq_manager", User.Role.MANAGER)
+        self.other_employee = _make_user("dq_other", User.Role.EMPLOYEE)
+        self.url = "/api/v1/leads/dialer-queue/"
+
+        now = timezone.now()
+        self.old_batch = LeadImportBatch.objects.create(
+            name="Old Batch",
+            original_filename="old.csv",
+            uploaded_by=self.admin,
+        )
+        LeadImportBatch.objects.filter(pk=self.old_batch.pk).update(
+            created_at=now - timedelta(days=2)
+        )
+        self.new_batch = LeadImportBatch.objects.create(
+            name="New Priority Batch",
+            original_filename="new.csv",
+            uploaded_by=self.admin,
+        )
+
+        self.old_pending = _make_lead(
+            "Old Pending",
+            "9800000001",
+            assigned_to=self.employee,
+            import_batch=self.old_batch,
+            status=Lead.Status.NEW,
+        )
+        Lead.objects.filter(pk=self.old_pending.pk).update(
+            created_at=now - timedelta(days=2)
+        )
+
+        self.new_pending = _make_lead(
+            "New Batch Pending",
+            "9800000002",
+            assigned_to=self.employee,
+            import_batch=self.new_batch,
+            status=Lead.Status.NEW,
+        )
+
+        self.already_called = _make_lead(
+            "Already Called Lead",
+            "9800000003",
+            assigned_to=self.employee,
+            import_batch=self.new_batch,
+            status=Lead.Status.CONTACTED,
+        )
+        self.converted_lead = _make_lead(
+            "Converted Lead",
+            "9800000004",
+            assigned_to=self.employee,
+            status=Lead.Status.CONVERTED,
+        )
+        self.archived_lead = _make_lead(
+            "Archived Lead",
+            "9800000005",
+            assigned_to=self.employee,
+            is_archived=True,
+        )
+        self.other_lead = _make_lead(
+            "Other Caller Lead",
+            "9800000006",
+            assigned_to=self.other_employee,
+        )
+        self.manager_lead = _make_lead(
+            "Manager Lead",
+            "9800000007",
+            assigned_to=self.manager,
+        )
+
+        import uuid
+        from apps.calls.services import submit_call
+
+        CallOutcome.objects.get_or_create(
+            code="NO_ANSWER",
+            defaults={"label": "No Answer", "is_active": True, "display_order": 10},
+        )
+        submit_call(
+            caller=self.employee,
+            lead_id=self.already_called.pk,
+            client_event_id=uuid.uuid4(),
+            outcome_code="NO_ANSWER",
+            started_at=now - timedelta(minutes=10),
+            ended_at=now - timedelta(minutes=9),
+            employee_notes="",
+        )
+
+    def _auth(self, user):
+        token = str(RefreshToken.for_user(user).access_token)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def test_pending_only_default_prioritizes_newest_batch_and_excludes_called(self):
+        self._auth(self.employee)
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        ids = [row["id"] for row in resp.data["results"]]
+        self.assertEqual(ids, [self.new_pending.pk, self.old_pending.pk])
+        self.assertEqual(resp.data["count"], 2)
+
+    def test_include_called_true_appends_called_leads_after_pending(self):
+        self._auth(self.employee)
+        resp = self.client.get(self.url, {"include_called": "true"})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        ids = [row["id"] for row in resp.data["results"]]
+        self.assertEqual(
+            ids,
+            [self.new_pending.pk, self.old_pending.pk, self.already_called.pk],
+        )
+
+    def test_supports_large_page_size_up_to_500(self):
+        self._auth(self.employee)
+        bulk = [
+            Lead(
+                name=f"Bulk Lead {i}",
+                phone=f"98111{i:05d}",
+                assigned_to=self.employee,
+                status=Lead.Status.NEW,
+            )
+            for i in range(130)
+        ]
+        Lead.objects.bulk_create(bulk)
+        resp = self.client.get(self.url, {"page_size": 500})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["count"], 132)
+        self.assertEqual(len(resp.data["results"]), 132)
+        self.assertIsNone(resp.data["next"])
+
+    def test_manager_allowed_and_admin_forbidden_and_invalid_params_rejected(self):
+        self._auth(self.manager)
+        mgr_resp = self.client.get(self.url)
+        self.assertEqual(mgr_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual([r["id"] for r in mgr_resp.data["results"]], [self.manager_lead.pk])
+
+        self._auth(self.admin)
+        admin_resp = self.client.get(self.url)
+        self.assertEqual(admin_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        self._auth(self.employee)
+        bad_param = self.client.get(self.url, {"unknown": "1"})
+        self.assertEqual(bad_param.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_status = self.client.get(self.url, {"statuses": "BOGUS"})
+        self.assertEqual(bad_status.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_drf_throttle_rates_provide_headroom_while_preserving_login_limit(self):
+        from django.conf import settings
+
+        rates = settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]
+        self.assertEqual(rates["login"], "5/min")
+        user_limit = int(rates["user"].split("/")[0])
+        self.assertGreaterEqual(user_limit, 10000)

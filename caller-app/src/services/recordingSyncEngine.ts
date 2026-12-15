@@ -314,6 +314,7 @@ async function stageUploadAndCleanupRecording(params: {
   requiresConfirmationUri: string | null;
   errorMessage: string | null;
   permanentFailure: boolean;
+  rateLimited?: boolean;
 }> {
   if (!RecordingSyncModule) {
     return {
@@ -372,6 +373,7 @@ async function stageUploadAndCleanupRecording(params: {
         requiresConfirmationUri: null,
         errorMessage: uploadResult.errorMessage || `Upload failed (HTTP ${uploadResult.statusCode}).`,
         permanentFailure: permanent,
+        rateLimited: uploadResult.statusCode === 429,
       };
     }
 
@@ -649,6 +651,7 @@ export async function runOutgoingRecordingSyncPass(userId: number): Promise<void
         await saveRecordingSyncJobs(userId, workingJobs);
         notifyListeners();
 
+        let rateLimitedInPass = false;
         try {
           const outcome = await stageUploadAndCleanupRecording({
             userId,
@@ -687,14 +690,19 @@ export async function runOutgoingRecordingSyncPass(userId: number): Promise<void
                 : item
             );
           } else {
+            if (outcome.rateLimited) {
+              rateLimitedInPass = true;
+            }
             const nextAttempts = outcome.permanentFailure
               ? MAX_AUTO_SYNC_ATTEMPTS
-              : job.attempts + 1;
+              : outcome.rateLimited
+                ? job.attempts
+                : job.attempts + 1;
             workingJobs = workingJobs.map((item) =>
               item.callId === job.callId
                 ? {
                     ...item,
-                    status: 'failed',
+                    status: outcome.rateLimited ? 'pending' : 'failed',
                     attempts: nextAttempts,
                     deviceCleanupState: outcome.cleanupState,
                     lastError: outcome.errorMessage || 'Recording upload failed.',
@@ -723,6 +731,9 @@ export async function runOutgoingRecordingSyncPass(userId: number): Promise<void
 
         await saveRecordingSyncJobs(userId, workingJobs);
         notifyListeners();
+        if (rateLimitedInPass) {
+          break;
+        }
       }
     } finally {
       activeSyncPromise = null;

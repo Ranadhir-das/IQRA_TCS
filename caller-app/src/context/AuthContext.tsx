@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { setSessionInvalidatedListener } from '../services/api.ts';
+import { clearCallOutcomesCache } from '../services/calls.ts';
 import {
   changeEmployeePassword,
    fetchCurrentUser,
@@ -88,6 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await logoutEmployee();
     } finally {
+      clearCallOutcomesCache();
       setUser(null);
       setStatus('unauthenticated');
       if (notice) {

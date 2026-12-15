@@ -44,6 +44,8 @@ export class ApiError extends Error {
   public readonly isNetworkError: boolean;
   public readonly isTimeout: boolean;
   public readonly isConflict: boolean;
+  public readonly isRateLimited: boolean;
+  public readonly retryAfterSeconds: number | null;
 
   constructor(
     message: string,
@@ -52,6 +54,7 @@ export class ApiError extends Error {
       fieldErrors?: Record<string, string[]>;
       isNetworkError?: boolean;
       isTimeout?: boolean;
+      retryAfterSeconds?: number | null;
     } = {}
   ) {
     super(message);
@@ -61,7 +64,32 @@ export class ApiError extends Error {
     this.isNetworkError = options.isNetworkError ?? false;
     this.isTimeout = options.isTimeout ?? false;
     this.isConflict = status === 409;
+    this.isRateLimited = status === 429;
+    this.retryAfterSeconds =
+      typeof options.retryAfterSeconds === 'number' &&
+      Number.isFinite(options.retryAfterSeconds) &&
+      options.retryAfterSeconds >= 0
+        ? Math.ceil(options.retryAfterSeconds)
+        : null;
   }
+}
+
+function parseRetryAfterSeconds(response: Response, payloadMessage: string): number | null {
+  const headerVal = response.headers?.get?.('Retry-After');
+  if (headerVal) {
+    const parsedNum = Number(headerVal);
+    if (Number.isFinite(parsedNum) && parsedNum >= 0) {
+      return Math.ceil(parsedNum);
+    }
+  }
+  const match = payloadMessage.match(/available in\s+(\d+)\s+second/i);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return null;
 }
 
 /**
@@ -380,8 +408,13 @@ export async function apiRequestWithStatus<T>(
       await clearSessionTokens();
       notifySessionInvalidated(parsed.message);
     }
+    const retryAfterSeconds =
+      response.status === 429
+        ? parseRetryAfterSeconds(response, parsed.message)
+        : null;
     throw new ApiError(parsed.message, response.status, {
       fieldErrors: parsed.fieldErrors,
+      retryAfterSeconds,
     });
   }
 

@@ -263,6 +263,10 @@ REPORT_MAX_DATE_RANGE_DAYS = 366
 REPORT_EXPORT_MAX_ROWS = 10000
 
 # ─── Django REST Framework ────────────────────────────────────────────────────
+DRF_THROTTLE_ANON = env.str("DRF_THROTTLE_ANON", default="300/hour")
+DRF_THROTTLE_USER = env.str("DRF_THROTTLE_USER", default="10000/hour")
+DRF_THROTTLE_LOGIN = env.str("DRF_THROTTLE_LOGIN", default="5/min")
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -275,9 +279,9 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.UserRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "anon": "100/hour",
-        "user": "1000/hour",
-        "login": "5/min",   # Applied by LoginRateThrottle on the login endpoint
+        "anon": DRF_THROTTLE_ANON,
+        "user": DRF_THROTTLE_USER,
+        "login": DRF_THROTTLE_LOGIN,   # Applied by LoginRateThrottle on the login endpoint
     },
     # Return JSON only — no Browsable API in production
     "DEFAULT_RENDERER_CLASSES": [

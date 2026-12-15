@@ -18,6 +18,7 @@ import { ErrorBanner } from '../../components/ErrorBanner.tsx';
 import { DEFAULT_LEADS_PAGE_SIZE } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
+import { ApiError } from '../../services/api.ts';
 import { openNativeDialer } from '../../services/dialer.ts';
 import {
   MAX_FOLLOWUP_REASON_LENGTH,
@@ -192,6 +193,10 @@ export default function MyFollowUpsScreen() {
         setError(null);
       } catch (err) {
         if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.isRateLimited) {
+          lastFetchedAtRef.current = Date.now();
+          lastBucketRef.current = selectedBucket;
+        }
         setError(
           err instanceof Error
             ? err.message

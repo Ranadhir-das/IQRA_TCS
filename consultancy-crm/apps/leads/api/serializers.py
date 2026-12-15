@@ -465,6 +465,13 @@ class LeadPagination(PageNumberPagination):
         return self.page_size
 
 
+class DialerQueuePagination(LeadPagination):
+    """Larger bounded page size for the Auto Dialer queue endpoint (up to 500 leads/page)."""
+
+    page_size = 500
+    max_page_size = 500
+
+
 class BulkLeadAssignmentSerializer(serializers.Serializer):
     lead_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),

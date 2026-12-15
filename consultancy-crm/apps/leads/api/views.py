@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Case, F, IntegerField, Q, QuerySet, Value, When
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
@@ -24,6 +24,7 @@ from .serializers import (
     AdminLeadSerializer,
     BulkLeadAssignmentSerializer,
     CallerExternalLeadCreateSerializer,
+    DialerQueuePagination,
     EmployeeLeadSerializer,
     EmployeeLeadStatusUpdateSerializer,
     LeadAssignmentHistorySerializer,
@@ -195,6 +196,113 @@ class CallerExternalLeadCreateView(APIView):
         return Response(
             EmployeeLeadSerializer(lead).data,
             status=status.HTTP_201_CREATED,
+        )
+
+
+class CallerDialerQueueView(generics.ListAPIView):
+    """High-efficiency priority-ordered Auto Dialer queue endpoint for active callers.
+
+    Returns up to 500 leads per page pre-filtered on the server by eligible statuses
+    and pending-call state (`include_called=false` by default) so callers with thousands
+    of assigned leads no longer trigger 15–25 sequential paginated requests per refresh.
+    """
+
+    serializer_class = EmployeeLeadSerializer
+    pagination_class = DialerQueuePagination
+    permission_classes = [IsAuthenticated, IsEmployeeRole]
+
+    allowed_query_params = frozenset(
+        {"include_called", "statuses", "page", "page_size", "format"}
+    )
+    default_statuses = (
+        Lead.Status.NEW,
+        Lead.Status.CONTACTED,
+        Lead.Status.INTERESTED,
+    )
+
+    def _parse_query_filters(self):
+        query_params = self.request.query_params
+        unknown = set(query_params) - self.allowed_query_params
+        if unknown:
+            raise ValidationError(
+                {field: "This filter is not supported." for field in sorted(unknown)}
+            )
+        repeated = [
+            name for name in query_params if len(query_params.getlist(name)) > 1
+        ]
+        if repeated:
+            raise ValidationError(
+                {name: "Provide each query parameter only once." for name in sorted(repeated)}
+            )
+
+        include_called = False
+        if "include_called" in query_params:
+            raw_inc = query_params["include_called"].strip().lower()
+            if raw_inc == "true":
+                include_called = True
+            elif raw_inc == "false":
+                include_called = False
+            else:
+                raise ValidationError({"include_called": "Must be 'true' or 'false'."})
+
+        valid_status_values = set(Lead.Status.values)
+        statuses = list(self.default_statuses)
+        if "statuses" in query_params:
+            raw_statuses = query_params["statuses"].strip()
+            if raw_statuses:
+                parsed = [
+                    part.strip().upper()
+                    for part in raw_statuses.split(",")
+                    if part.strip()
+                ]
+                invalid = [code for code in parsed if code not in valid_status_values]
+                if invalid:
+                    raise ValidationError(
+                        {"statuses": f"Invalid lead status value(s): {', '.join(invalid)}."}
+                    )
+                if parsed:
+                    statuses = list(dict.fromkeys(parsed))
+
+        return include_called, statuses
+
+    def get_queryset(self) -> QuerySet[Lead]:
+        include_called, statuses = self._parse_query_filters()
+        user = self.request.user
+        queryset = annotate_caller_lead_priority(
+            Lead.objects.filter(
+                assigned_to=user,
+                is_archived=False,
+                status__in=statuses,
+            ).exclude(phone=""),
+            user,
+        )
+        if not include_called:
+            queryset = queryset.filter(caller_call_count=0)
+
+        return (
+            queryset.select_related("assigned_to", "created_by", "import_batch")
+            .annotate(
+                dialer_called_rank=Case(
+                    When(caller_call_count=0, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+                dialer_status_rank=Case(
+                    When(status=Lead.Status.NEW, then=Value(1)),
+                    When(status=Lead.Status.INTERESTED, then=Value(2)),
+                    When(status=Lead.Status.CONTACTED, then=Value(3)),
+                    When(status=Lead.Status.NOT_INTERESTED, then=Value(4)),
+                    default=Value(5),
+                    output_field=IntegerField(),
+                ),
+            )
+            .order_by(
+                "dialer_called_rank",
+                F("caller_assigned_at").desc(nulls_last=True),
+                F("import_batch_id").desc(nulls_last=True),
+                "dialer_status_rank",
+                "id",
+            )
         )
 
 

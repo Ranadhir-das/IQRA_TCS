@@ -10,6 +10,7 @@ import React, {
 import { router, usePathname } from 'expo-router';
 import { AppState, type AppStateStatus } from 'react-native';
 import type { NativeCallState } from '../../modules/callstate/src/Callstate.types.ts';
+import { ApiError } from '../services/api.ts';
 import { isCallerRole } from '../services/auth.ts';
 import {
   type CountdownAttemptState,
@@ -84,7 +85,7 @@ interface AutoDialerContextValue {
     eligibleStatuses?: LeadStatus[],
     options?: { includeCalledLeads?: boolean }
   ) => Promise<AutoDialerSessionState | null>;
-  refreshSessionLeads: (options?: { silent?: boolean }) => Promise<void>;
+  refreshSessionLeads: (options?: { silent?: boolean; force?: boolean }) => Promise<void>;
   pauseSession: () => Promise<void>;
   resumeSession: () => Promise<void>;
   stopSession: () => Promise<void>;
@@ -127,6 +128,8 @@ interface AutoDialerContextValue {
 }
 
 const AutoDialerContext = createContext<AutoDialerContextValue | null>(null);
+const AUTO_DIALER_SILENT_REFRESH_COOLDOWN_MS = 120_000; // 2 minutes between silent background queue syncs
+const AUTO_DIALER_DEFAULT_429_BACKOFF_MS = 60_000;
 
 function navigateToOutcomeScreenForDraft(
   draft: AutoDialerAttemptDraft,
@@ -191,6 +194,9 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
 
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const callLaunchLockRef = useRef(false);
+  const activeQueueRefreshPromiseRef = useRef<Promise<void> | null>(null);
+  const lastQueueSyncAtRef = useRef<number>(0);
+  const rateLimitBackoffUntilRef = useRef<number>(0);
 
   const pathnameRef = useRef<string>('/');
 
@@ -240,6 +246,10 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
     if (!isEmployeeAuthenticated || !user?.id) {
       clearCountdownTimer();
       setCountdown(null);
+      countdownRef.current = null;
+      activeQueueRefreshPromiseRef.current = null;
+      lastQueueSyncAtRef.current = 0;
+      rateLimitBackoffUntilRef.current = 0;
       setSession(null);
       setLeadsById({});
       setQueueError(null);
@@ -275,6 +285,7 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
               includeCalledLeads: Boolean(reconciled.includeCalledLeads),
             });
           if (!active) return;
+          lastQueueSyncAtRef.current = Date.now();
           setLeadsById(fetchedMap);
 
           if (reconciled.status === 'active' || reconciled.status === 'paused') {
@@ -487,6 +498,9 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
       });
     } finally {
       callLaunchLockRef.current = false;
+      if (countdownRef.current?.state === 'CALL_INITIATED') {
+        countdownRef.current = null;
+      }
     }
   }, [resolveCurrentQueuedLead]);
 
@@ -626,6 +640,7 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
             eligibleStatuses,
             includeCalledLeads,
           });
+        lastQueueSyncAtRef.current = Date.now();
         setLeadsById(fetchedMap);
 
         const created = createAutoDialerSession({
@@ -651,56 +666,102 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
   );
 
   const refreshSessionLeads = useCallback(
-    async (options: { silent?: boolean } = {}): Promise<void> => {
+    async (options: { silent?: boolean; force?: boolean } = {}): Promise<void> => {
       const current = sessionRef.current;
       if (!current || !user?.id) return;
 
       const isSilent = Boolean(options.silent);
-      if (!isSilent) {
-        setLoadingQueue(true);
-        setQueueError(null);
-      }
-      try {
-        const { eligibleLeads, leadsById: fetchedMap } =
-          await fetchAllEligibleAssignedLeads({
-            eligibleStatuses: current.eligibleStatuses,
-            includeCalledLeads: Boolean(current.includeCalledLeads),
-          });
-        setLeadsById((prev) => ({ ...prev, ...fetchedMap }));
+      const isForced = Boolean(options.force);
+      const now = Date.now();
 
-        const latestSession = sessionRef.current;
-        if (!latestSession || latestSession.sessionId !== current.sessionId) {
+      if (isSilent && !isForced) {
+        if (
+          callLaunchLockRef.current ||
+          countdownRef.current?.state === 'COUNTDOWN' ||
+          countdownRef.current?.state === 'CALL_INITIATED' ||
+          Boolean(current.activeAttemptDraft)
+        ) {
           return;
         }
+        if (now < rateLimitBackoffUntilRef.current) {
+          return;
+        }
+        if (
+          lastQueueSyncAtRef.current > 0 &&
+          now - lastQueueSyncAtRef.current < AUTO_DIALER_SILENT_REFRESH_COOLDOWN_MS
+        ) {
+          return;
+        }
+      }
 
-        const {
-          session: merged,
-          currentLeadUnavailableReason,
-          priorityQueueNotice: notice,
-        } = mergeRefreshedLeadsIntoSession(
-          latestSession,
-          Object.values(fetchedMap).length > 0
-            ? Object.values(fetchedMap)
-            : eligibleLeads
-        );
-        if (currentLeadUnavailableReason) {
-          setUnavailableLeadWarning(currentLeadUnavailableReason);
-        }
-        if (notice) {
-          setPriorityQueueNotice(notice);
-        }
-        await persistAndSetSession(merged);
-      } catch (err) {
+      if (activeQueueRefreshPromiseRef.current) {
+        return activeQueueRefreshPromiseRef.current;
+      }
+
+      const run = (async () => {
         if (!isSilent) {
-          setQueueError(
-            err instanceof Error
-              ? err.message
-              : 'Could not refresh assigned leads.'
+          setLoadingQueue(true);
+          setQueueError(null);
+        }
+        try {
+          const { eligibleLeads, leadsById: fetchedMap } =
+            await fetchAllEligibleAssignedLeads({
+              eligibleStatuses: current.eligibleStatuses,
+              includeCalledLeads: Boolean(current.includeCalledLeads),
+            });
+          lastQueueSyncAtRef.current = Date.now();
+          setLeadsById((prev) => ({ ...prev, ...fetchedMap }));
+
+          const latestSession = sessionRef.current;
+          if (!latestSession || latestSession.sessionId !== current.sessionId) {
+            return;
+          }
+
+          const {
+            session: merged,
+            currentLeadUnavailableReason,
+            priorityQueueNotice: notice,
+          } = mergeRefreshedLeadsIntoSession(
+            latestSession,
+            Object.values(fetchedMap).length > 0
+              ? Object.values(fetchedMap)
+              : eligibleLeads
           );
+          if (currentLeadUnavailableReason) {
+            setUnavailableLeadWarning(currentLeadUnavailableReason);
+          }
+          if (notice) {
+            setPriorityQueueNotice(notice);
+          }
+          await persistAndSetSession(merged);
+        } catch (err) {
+          if (err instanceof ApiError && err.isRateLimited) {
+            const backoffMs =
+              err.retryAfterSeconds !== null
+                ? Math.max(15, err.retryAfterSeconds) * 1000
+                : AUTO_DIALER_DEFAULT_429_BACKOFF_MS;
+            rateLimitBackoffUntilRef.current = Date.now() + backoffMs;
+          }
+          if (!isSilent) {
+            setQueueError(
+              err instanceof Error
+                ? err.message
+                : 'Could not refresh assigned leads.'
+            );
+          }
+        } finally {
+          if (!isSilent) {
+            setLoadingQueue(false);
+          }
         }
+      })();
+
+      activeQueueRefreshPromiseRef.current = run;
+      try {
+        await run;
       } finally {
-        if (!isSilent) {
-          setLoadingQueue(false);
+        if (activeQueueRefreshPromiseRef.current === run) {
+          activeQueueRefreshPromiseRef.current = null;
         }
       }
     },

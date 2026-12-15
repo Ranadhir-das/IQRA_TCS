@@ -18,6 +18,7 @@ import { DEFAULT_LEADS_PAGE_SIZE } from '../../constants/config.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { ApiError } from '../../services/api.ts';
 import { fetchActiveCallOutcomes, fetchMyCallHistory } from '../../services/calls.ts';
 import { stopCallRecording } from '../../services/recordingPlayback.ts';
 import { attachManualRecordingToCall } from '../../services/recordingSyncEngine.ts';
@@ -136,6 +137,10 @@ export default function MyCallHistoryScreen() {
         setError(null);
       } catch (err) {
         if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.isRateLimited) {
+          lastLoadedAtRef.current = Date.now();
+          lastOutcomeRef.current = outcomeFilter;
+        }
         setError(
           err instanceof Error
             ? err.message

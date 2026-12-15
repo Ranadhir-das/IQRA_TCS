@@ -177,6 +177,60 @@ export async function fetchAssignedLeads(
   };
 }
 
+export interface DialerQueueQueryParams {
+  page?: number;
+  page_size?: number;
+  include_called?: boolean;
+  statuses?: LeadStatus[];
+}
+
+/**
+ * Fetches server-filtered, priority-ordered Auto Dialer queue leads in larger batches
+ * (`GET /api/v1/leads/dialer-queue/`, up to 500 leads/page) to minimize request volume.
+ */
+export async function fetchDialerQueueLeads(
+  params: DialerQueueQueryParams = {},
+  signal?: AbortSignal
+): Promise<PaginatedResponse<EmployeeLead>> {
+  const searchParams = new URLSearchParams();
+  const page = params.page && params.page >= 1 ? Math.floor(params.page) : 1;
+  const pageSize =
+    params.page_size && params.page_size >= 1
+      ? Math.min(Math.floor(params.page_size), 500)
+      : 500;
+
+  searchParams.set('page', String(page));
+  searchParams.set('page_size', String(pageSize));
+  searchParams.set('include_called', params.include_called ? 'true' : 'false');
+
+  if (params.statuses && params.statuses.length > 0) {
+    const valid = params.statuses.filter((status) => status in LEAD_STATUS_META);
+    if (valid.length > 0) {
+      searchParams.set('statuses', valid.join(','));
+    }
+  }
+
+  const response = await apiRequest<PaginatedResponse<unknown>>(
+    `/leads/dialer-queue/?${searchParams.toString()}`,
+    {
+      method: 'GET',
+      auth: true,
+      signal,
+    }
+  );
+
+  const results = Array.isArray(response?.results)
+    ? response.results.map(sanitizeEmployeeLead)
+    : [];
+
+  return {
+    count: typeof response?.count === 'number' ? response.count : results.length,
+    next: typeof response?.next === 'string' ? response.next : null,
+    previous: typeof response?.previous === 'string' ? response.previous : null,
+    results,
+  };
+}
+
 /**
  * Fetches a single assigned lead's details (`GET /api/v1/leads/<id>/`).
  */

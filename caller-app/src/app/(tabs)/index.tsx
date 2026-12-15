@@ -20,6 +20,7 @@ import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useAutoDialer } from '../../context/AutoDialerContext.tsx';
+import { ApiError } from '../../services/api.ts';
 import {
   fetchMyAdmissionsSummary,
   formatInrAmount,
@@ -150,6 +151,9 @@ export default function EmployeeHomeScreen() {
         recentLeads: summary.recent_leads,
       });
     } catch (err) {
+      if (err instanceof ApiError && err.isRateLimited) {
+        lastLoadedAtRef.current = Date.now();
+      }
       const message =
         err instanceof Error
           ? err.message

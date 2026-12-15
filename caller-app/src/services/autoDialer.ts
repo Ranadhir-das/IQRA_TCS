@@ -17,6 +17,7 @@ import type {
 import { toExplicitOffsetIsoString } from '../utils/format.ts';
 import { generateIdempotencyKey } from '../utils/idempotency.ts';
 import { buildTelUri } from '../utils/phone.ts';
+import { ApiError } from './api.ts';
 import { MAX_CALL_DURATION_SECONDS } from './calls.ts';
 import {
   checkAutoDialerPermissions,
@@ -35,7 +36,7 @@ import {
   loadPersistedDialerSession,
   savePersistedDialerSession,
 } from './dialerSessionStorage.ts';
-import { fetchAssignedLeads } from './leads.ts';
+import { fetchAssignedLeads, fetchDialerQueueLeads } from './leads.ts';
 
 export const DEFAULT_ELIGIBLE_LEAD_STATUSES: LeadStatus[] = [
   'NEW',
@@ -369,8 +370,12 @@ export interface FetchAssignedLeadsPageFn {
 }
 
 /**
- * Fetches all pages of assigned leads for the authenticated employee so Auto Dialer
+ * Fetches all pages of eligible assigned leads for the authenticated employee so Auto Dialer
  * never silently stops after the first page.
+ *
+ * Uses the high-efficiency `/api/v1/leads/dialer-queue/` endpoint (`page_size=500`,
+ * server-side pending/status filtering) by default, with automatic fallback to
+ * `/api/v1/leads/` if connecting to an older backend that does not yet expose it.
  */
 export async function fetchAllEligibleAssignedLeads(
   options: {
@@ -388,18 +393,53 @@ export async function fetchAllEligibleAssignedLeads(
   const eligibleStatuses =
     options.eligibleStatuses ?? DEFAULT_ELIGIBLE_LEAD_STATUSES;
   const includeCalledLeads = Boolean(options.includeCalledLeads);
-  const pageSize = options.pageSize ?? 100;
-  const maxPages = options.maxPages ?? 25;
-  const fetchPage = options.fetchPage ?? fetchAssignedLeads;
+  const usesCustomFetcher = Boolean(options.fetchPage);
+  let activePageSize = options.pageSize ?? (usesCustomFetcher ? 100 : 500);
+  let activeMaxPages = options.maxPages ?? (usesCustomFetcher ? 25 : 20);
+  let activeFetcher: FetchAssignedLeadsPageFn =
+    options.fetchPage ??
+    ((pageParams, signal) =>
+      fetchDialerQueueLeads(
+        {
+          page: pageParams.page,
+          page_size: pageParams.page_size,
+          include_called: includeCalledLeads,
+          statuses: eligibleStatuses,
+        },
+        signal
+      ));
+  let fellBackToStandardLeads = usesCustomFetcher;
 
   const allLeads: EmployeeLead[] = [];
   const leadsById: Record<number, EmployeeLead> = {};
 
-  for (let page = 1; page <= maxPages; page += 1) {
-    const response = await fetchPage(
-      { page, page_size: pageSize },
-      options.signal
-    );
+  for (let page = 1; page <= activeMaxPages; page += 1) {
+    let response: PaginatedResponse<EmployeeLead>;
+    try {
+      response = await activeFetcher(
+        { page, page_size: activePageSize },
+        options.signal
+      );
+    } catch (err) {
+      if (
+        !fellBackToStandardLeads &&
+        page === 1 &&
+        err instanceof ApiError &&
+        err.status === 404
+      ) {
+        fellBackToStandardLeads = true;
+        activeFetcher = fetchAssignedLeads;
+        activePageSize = Math.min(options.pageSize ?? 100, 100);
+        activeMaxPages = options.maxPages ?? 25;
+        response = await activeFetcher(
+          { page, page_size: activePageSize },
+          options.signal
+        );
+      } else {
+        throw err;
+      }
+    }
+
     for (const lead of response.results) {
       if (
         lead &&

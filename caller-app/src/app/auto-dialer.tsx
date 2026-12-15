@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ActivityIndicator,
@@ -69,29 +69,25 @@ export default function AutoDialerScreen() {
     void refreshPermissions();
   }, [refreshPermissions]);
 
-  const sessionId = session?.sessionId ?? null;
-  const sessionStatus = session?.status ?? null;
-  const hasActiveDraft = Boolean(session?.activeAttemptDraft);
-  const isCountdownRunning = countdown?.state === 'COUNTDOWN';
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const isCountdownRunningRef = useRef(countdown?.state === 'COUNTDOWN');
+  isCountdownRunningRef.current = countdown?.state === 'COUNTDOWN';
 
-  // Automatically re-check server queue when returning to Auto Dialer (e.g. after a call or new batch assignment)
+  // Only trigger a cooldown-guarded background queue check when the screen itself gains focus,
+  // never when local countdown or draft state toggles while already focused.
   useFocusEffect(
     useCallback(() => {
+      const current = sessionRef.current;
       if (
-        sessionId &&
-        (sessionStatus === 'active' || sessionStatus === 'paused') &&
-        !hasActiveDraft &&
-        !isCountdownRunning
+        current?.sessionId &&
+        (current.status === 'active' || current.status === 'paused') &&
+        !current.activeAttemptDraft &&
+        !isCountdownRunningRef.current
       ) {
         void refreshSessionLeads({ silent: true });
       }
-    }, [
-      sessionId,
-      sessionStatus,
-      hasActiveDraft,
-      isCountdownRunning,
-      refreshSessionLeads,
-    ])
+    }, [refreshSessionLeads])
   );
 
   const handleStartSession = async () => {
@@ -1060,7 +1056,7 @@ export default function AutoDialerScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="Refresh Queue"
                     disabled={loadingQueue || isCountdownActive}
-                    onPress={() => void refreshSessionLeads()}
+                    onPress={() => void refreshSessionLeads({ silent: false, force: true })}
                     style={({ pressed }) => [
                       styles.controlButton,
                       (loadingQueue || isCountdownActive) &&

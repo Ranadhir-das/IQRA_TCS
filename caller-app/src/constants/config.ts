@@ -11,7 +11,7 @@
 
 export const APP_NAME = 'IQRA TCS';
 export const APP_SUBTITLE = 'Calling Workspace';
-export const APP_VERSION = '1.0.8';
+export const APP_VERSION = '1.0.9';
 export const ANDROID_PACKAGE_ID = 'com.iqracentral.tcs.caller';
 export const PRODUCTION_DOMAIN = 'iqracentral.com';
 export const DEFAULT_PRODUCTION_API_BASE_URL = 'https://iqracentral.com/api/v1';

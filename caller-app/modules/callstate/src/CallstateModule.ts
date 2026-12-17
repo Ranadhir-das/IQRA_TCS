@@ -19,6 +19,7 @@ declare class CallstateNativeModule extends NativeModule<{
   getCurrentState(): NativeCallState;
   startCall(phoneNumber: string): void;
   openDialer(phoneNumber: string): void;
+  openGmailCompose(email: string, subject: string, body: string): boolean;
 }
 
 export default requireNativeModule<CallstateNativeModule>('Callstate');

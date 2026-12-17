@@ -20,6 +20,7 @@ import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { ApiError } from '../../services/api.ts';
 import { fetchActiveCallOutcomes, fetchMyCallHistory } from '../../services/calls.ts';
+import { formatInterestedStreamLabel } from '../../services/institutes.ts';
 import { stopCallRecording } from '../../services/recordingPlayback.ts';
 import { attachManualRecordingToCall } from '../../services/recordingSyncEngine.ts';
 import { fetchEmployeeWorkspaceSummary } from '../../services/workspace.ts';
@@ -259,6 +260,36 @@ export default function MyCallHistoryScreen() {
             </View>
           </View>
         </View>
+
+        {item.interested_stream ||
+        (item.interested_institutes && item.interested_institutes.length > 0) ||
+        (item.interested_courses && item.interested_courses.length > 0) ? (
+          <View style={styles.interestedSummaryBox}>
+            {item.interested_stream ? (
+              <Text style={styles.interestedSummaryLine}>
+                <Text style={styles.interestedSummaryLabel}>Stream: </Text>
+                {formatInterestedStreamLabel(
+                  item.interested_stream,
+                  item.interested_sub_stream
+                )}
+              </Text>
+            ) : null}
+            {item.interested_institutes && item.interested_institutes.length > 0 ? (
+              <Text style={styles.interestedSummaryLine}>
+                <Text style={styles.interestedSummaryLabel}>Institutes: </Text>
+                {item.interested_institutes.map((i) => i.name).join(', ')}
+              </Text>
+            ) : null}
+            {item.interested_courses && item.interested_courses.length > 0 ? (
+              <Text style={styles.interestedSummaryLine}>
+                <Text style={styles.interestedSummaryLabel}>Courses: </Text>
+                {item.interested_courses
+                  .map((c) => `${c.name} (${c.institute_name})`)
+                  .join(', ')}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
 
         {item.employee_notes ? (
           <Text style={styles.notesText}>{item.employee_notes}</Text>
@@ -900,5 +931,22 @@ const createStyles = (colors: AppColors) =>
       fontSize: 12.5,
       color: colors.muted,
       paddingVertical: 14,
+    },
+    interestedSummaryBox: {
+      marginTop: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: colors.accentSoft,
+      gap: 3,
+    },
+    interestedSummaryLine: {
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.text,
+    },
+    interestedSummaryLabel: {
+      fontWeight: '700',
+      color: colors.primary,
     },
   });

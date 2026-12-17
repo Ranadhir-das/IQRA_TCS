@@ -5,6 +5,10 @@ import type {
   CallOutcome,
   CallSubmissionRequest,
   CallSubmissionResponse,
+  InterestedCourseSnapshot,
+  InterestedInstituteSnapshot,
+  InterestedStream,
+  InterestedSubStream,
   PaginatedResponse,
 } from '../types/index.ts';
 import { toExplicitOffsetIsoString } from '../utils/format.ts';
@@ -100,6 +104,12 @@ function sanitizeCallOutcome(raw: unknown): CallOutcome {
 
 function sanitizeCallHistoryItem(raw: unknown): CallHistoryItem {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawInstitutes = Array.isArray(record.interested_institutes)
+    ? record.interested_institutes
+    : [];
+  const rawCourses = Array.isArray(record.interested_courses)
+    ? record.interested_courses
+    : [];
   return {
     id: typeof record.id === 'number' ? record.id : Number(record.id ?? 0),
     lead_id: typeof record.lead_id === 'number' ? record.lead_id : Number(record.lead_id ?? 0),
@@ -119,6 +129,37 @@ function sanitizeCallHistoryItem(raw: unknown): CallHistoryItem {
         ? record.duration_seconds
         : Number(record.duration_seconds ?? 0),
     employee_notes: typeof record.employee_notes === 'string' ? record.employee_notes : '',
+    interested_stream:
+      typeof record.interested_stream === 'string'
+        ? (record.interested_stream as InterestedStream | '')
+        : '',
+    interested_sub_stream:
+      typeof record.interested_sub_stream === 'string'
+        ? (record.interested_sub_stream as InterestedSubStream | '')
+        : '',
+    interested_institutes: rawInstitutes
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map(
+        (item): InterestedInstituteSnapshot => ({
+          id: Number(item.id ?? 0),
+          name: typeof item.name === 'string' ? item.name : '',
+          location: typeof item.location === 'string' ? item.location : '',
+        })
+      ),
+    interested_courses: rawCourses
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map(
+        (item): InterestedCourseSnapshot => ({
+          id: Number(item.id ?? 0),
+          institute_id: Number(item.institute_id ?? 0),
+          institute_name: typeof item.institute_name === 'string' ? item.institute_name : '',
+          name: typeof item.name === 'string' ? item.name : '',
+          total_fee:
+            item.total_fee !== null && item.total_fee !== undefined
+              ? String(item.total_fee)
+              : null,
+        })
+      ),
     has_recording: Boolean(record.has_recording),
     recording_duration_seconds:
       typeof record.recording_duration_seconds === 'number' &&
@@ -277,7 +318,7 @@ export async function submitCallOutcome(
 
   const normalizedEventId = payload.client_event_id.trim().toLowerCase();
 
-  // Construct strict body with only the 6 fields accepted by CallSubmissionSerializer
+  // Construct strict body with the core 6 fields plus optional Interested dropdown selections
   const requestBody: CallSubmissionRequest = {
     lead_id: payload.lead_id,
     client_event_id: normalizedEventId,
@@ -286,6 +327,44 @@ export async function submitCallOutcome(
     ended_at: payload.ended_at,
     employee_notes: normalizedNotes,
   };
+
+  const interestedStream = (payload.interested_stream ?? '').trim().toUpperCase() as
+    | InterestedStream
+    | '';
+  const interestedSubStream = (payload.interested_sub_stream ?? '').trim().toUpperCase() as
+    | InterestedSubStream
+    | '';
+  const interestedInstituteIds = Array.isArray(payload.interested_institute_ids)
+    ? Array.from(
+        new Set(
+          payload.interested_institute_ids
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        )
+      )
+    : [];
+  const interestedCourseIds = Array.isArray(payload.interested_course_ids)
+    ? Array.from(
+        new Set(
+          payload.interested_course_ids
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        )
+      )
+    : [];
+
+  if (interestedStream) {
+    requestBody.interested_stream = interestedStream;
+  }
+  if (interestedStream === 'SCIENCE' && interestedSubStream) {
+    requestBody.interested_sub_stream = interestedSubStream;
+  }
+  if (interestedInstituteIds.length > 0) {
+    requestBody.interested_institute_ids = interestedInstituteIds;
+  }
+  if (interestedCourseIds.length > 0) {
+    requestBody.interested_course_ids = interestedCourseIds;
+  }
 
   const { data, status } = await apiRequestWithStatus<CallSubmissionResponse>(
     '/calls/',

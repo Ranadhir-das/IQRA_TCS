@@ -98,6 +98,14 @@
           </a>
         </li>
         {% endif %}
+        <li class="crm-nav-item">
+          <a href="{% url 'webcrm:institute-list' %}"
+             class="crm-nav-link {% if active_nav == 'institutes' %}active{% endif %}"
+             title="Institutes &amp; Fee Structures">
+            <span class="crm-nav-icon">{% include "webcrm/partials/icon.html" with name="building-2" %}</span>
+            <span class="crm-nav-label">Institutes &amp; Fees</span>
+          </a>
+        </li>
       </ul>
     </div>
 

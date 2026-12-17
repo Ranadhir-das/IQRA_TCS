@@ -1,0 +1,255 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}{{ institute.name }} — Courses &amp; Fees — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Institute Detail{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <a href="{% url 'webcrm:institute-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>All institutes</span>
+      </a>
+      {% if institute.code %}
+        <span class="crm-mono-tag">{{ institute.code }}</span>
+      {% endif %}
+      {% if institute.is_active %}
+        <span class="badge bg-success"><span class="badge-dot"></span>Active</span>
+      {% else %}
+        <span class="badge bg-secondary"><span class="badge-dot"></span>Inactive</span>
+      {% endif %}
+    </div>
+    <h1 class="crm-page-title mt-2">{{ institute.name }}</h1>
+    <div class="crm-page-subtitle">
+      {% if institute.location %}{{ institute.location }} &middot; {% endif %}
+      {{ courses|length }} course{{ courses|length|pluralize }} configured
+      {% if institute.description %} &middot; {{ institute.description }}{% endif %}
+    </div>
+  </div>
+
+  {% if request.user.is_admin %}
+    <div class="crm-page-actions">
+      <a href="{% url 'webcrm:institute-fee-import' %}?institute_id={{ institute.id }}" class="btn btn-outline-primary">
+        {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="15" %}
+        <span>Upload Fees CSV / Excel</span>
+      </a>
+      <a href="{% url 'webcrm:institute-edit' institute.id %}" class="btn btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="edit-3" size="15" %}
+        <span>Edit</span>
+      </a>
+      <form method="post" action="{% url 'webcrm:institute-delete' institute.id %}" class="d-inline">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-danger"
+                data-confirm="Delete institute '{{ institute.name }}' and all {{ courses|length }} course(s) under it? Historical call snapshots will remain preserved.">
+          {% include "webcrm/partials/icon.html" with name="trash-2" size="15" %}
+          <span>Delete</span>
+        </button>
+      </form>
+    </div>
+  {% endif %}
+</div>
+
+<div class="row">
+  <!-- Courses & Fee Structure Table -->
+  <div class="{% if request.user.is_admin %}col-lg-8{% else %}col-12{% endif %} mb-4">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-header-title">
+          <span>Courses &amp; Fee Structure</span>
+          <span class="crm-mono-tag">{{ courses|length }}</span>
+        </div>
+        <span class="card-header-sub">Shown in Caller App</span>
+      </div>
+      <div class="card-body-flush">
+        <div class="table-responsive">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Course</th>
+                <th>Stream &amp; Duration</th>
+                <th class="text-end">Total Fee</th>
+                <th>Fee Breakdown &amp; Details</th>
+                <th>Status</th>
+                {% if request.user.is_admin %}
+                  <th class="text-end">Actions</th>
+                {% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for course in courses %}
+                <tr>
+                  <td>
+                    <div class="fw-medium">{{ course.name }}</div>
+                    {% if course.eligibility %}
+                      <div class="small text-muted">Eligibility: {{ course.eligibility }}</div>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if course.stream %}
+                      <span class="badge bg-info">{{ course.stream }}</span>
+                    {% endif %}
+                    {% if course.duration %}
+                      <div class="small text-muted mt-1">{{ course.duration }}</div>
+                    {% endif %}
+                    {% if not course.stream and not course.duration %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-end font-monospace fw-semibold">
+                    {% if course.effective_total_fee is not None %}
+                      &rupee;{{ course.effective_total_fee|floatformat:2 }}
+                    {% else %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
+                  <td class="small">
+                    {% if course.tuition_fee is not None or course.admission_fee is not None or course.hostel_fee is not None or course.other_fee is not None %}
+                      <div class="font-monospace text-secondary">
+                        {% if course.tuition_fee is not None %}Tuition: &rupee;{{ course.tuition_fee|floatformat:0 }}{% endif %}
+                        {% if course.admission_fee is not None %}{% if course.tuition_fee is not None %} &middot; {% endif %}Adm: &rupee;{{ course.admission_fee|floatformat:0 }}{% endif %}
+                        {% if course.hostel_fee is not None %} &middot; Hostel: &rupee;{{ course.hostel_fee|floatformat:0 }}{% endif %}
+                        {% if course.other_fee is not None %} &middot; Other: &rupee;{{ course.other_fee|floatformat:0 }}{% endif %}
+                      </div>
+                    {% endif %}
+                    {% if course.fee_structure_details %}
+                      <div class="text-muted mt-1">{{ course.fee_structure_details }}</div>
+                    {% elif course.tuition_fee is None and course.admission_fee is None and course.hostel_fee is None and course.other_fee is None %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if course.is_active %}
+                      <span class="badge bg-success"><span class="badge-dot"></span>Active</span>
+                    {% else %}
+                      <span class="badge bg-secondary"><span class="badge-dot"></span>Hidden</span>
+                    {% endif %}
+                  </td>
+                  {% if request.user.is_admin %}
+                    <td class="text-end">
+                      <div class="d-inline-flex align-items-center gap-1">
+                        <a href="{% url 'webcrm:institute-course-edit' course.id %}" class="btn btn-sm btn-outline-secondary">Edit</a>
+                        <form method="post" action="{% url 'webcrm:institute-course-toggle-active' course.id %}" class="d-inline">
+                          {% csrf_token %}
+                          <button type="submit" class="btn btn-sm btn-outline-secondary">
+                            {% if course.is_active %}Hide{% else %}Show{% endif %}
+                          </button>
+                        </form>
+                        <form method="post" action="{% url 'webcrm:institute-course-delete' course.id %}" class="d-inline">
+                          {% csrf_token %}
+                          <button type="submit" class="btn btn-sm btn-outline-danger"
+                                  data-confirm="Delete course '{{ course.name }}' from '{{ institute.name }}'?">
+                            {% include "webcrm/partials/icon.html" with name="trash-2" size="13" %}
+                          </button>
+                        </form>
+                      </div>
+                    </td>
+                  {% endif %}
+                </tr>
+              {% empty %}
+                <tr>
+                  <td colspan="{% if request.user.is_admin %}6{% else %}5{% endif %}">
+                    {% include "webcrm/partials/empty_state.html" with icon="graduation-cap" title="No courses added yet" description="Use the form on the right or upload a CSV/Excel fee sheet to add courses for this institute." %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin: Add Course & Fee Structure Form -->
+  {% if request.user.is_admin %}
+    <div class="col-lg-4">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-header-title">Add course &amp; fee structure</div>
+        </div>
+        <div class="card-body">
+          <form method="post" action="{% url 'webcrm:institute-course-create' institute.id %}">
+            {% csrf_token %}
+            <datalist id="course-stream-suggestions">
+              <option value="Arts">
+              <option value="Science">
+              <option value="Science (Bioscience)">
+              <option value="Science (Pure Science)">
+              <option value="Commerce">
+              <option value="All Streams">
+            </datalist>
+
+            <div class="mb-3">
+              <label for="{{ course_form.name.id_for_label }}" class="form-label">Course name *</label>
+              {{ course_form.name }}
+              {% if course_form.name.errors %}
+                <div class="text-danger small mt-1">{{ course_form.name.errors|join:", " }}</div>
+              {% endif %}
+            </div>
+
+            <div class="row">
+              <div class="col-6 mb-3">
+                <label for="{{ course_form.stream.id_for_label }}" class="form-label">Stream</label>
+                {{ course_form.stream }}
+              </div>
+              <div class="col-6 mb-3">
+                <label for="{{ course_form.duration.id_for_label }}" class="form-label">Duration</label>
+                {{ course_form.duration }}
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label for="{{ course_form.total_fee.id_for_label }}" class="form-label">Total Fee (&rupee;)</label>
+              {{ course_form.total_fee }}
+            </div>
+
+            <div class="row">
+              <div class="col-6 mb-3">
+                <label for="{{ course_form.tuition_fee.id_for_label }}" class="form-label">Tuition (&rupee;)</label>
+                {{ course_form.tuition_fee }}
+              </div>
+              <div class="col-6 mb-3">
+                <label for="{{ course_form.admission_fee.id_for_label }}" class="form-label">Admission (&rupee;)</label>
+                {{ course_form.admission_fee }}
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="col-6 mb-3">
+                <label for="{{ course_form.hostel_fee.id_for_label }}" class="form-label">Hostel (&rupee;)</label>
+                {{ course_form.hostel_fee }}
+              </div>
+              <div class="col-6 mb-3">
+                <label for="{{ course_form.other_fee.id_for_label }}" class="form-label">Other (&rupee;)</label>
+                {{ course_form.other_fee }}
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label for="{{ course_form.eligibility.id_for_label }}" class="form-label">Eligibility</label>
+              {{ course_form.eligibility }}
+            </div>
+
+            <div class="mb-3">
+              <label for="{{ course_form.fee_structure_details.id_for_label }}" class="form-label">Fee structure details / installments</label>
+              {{ course_form.fee_structure_details }}
+            </div>
+
+            <div class="form-check mb-3">
+              {{ course_form.is_active }}
+              <label class="form-check-label" for="{{ course_form.is_active.id_for_label }}">
+                Active (visible to callers)
+              </label>
+            </div>
+
+            <button type="submit" class="btn btn-primary w-100">
+              {% include "webcrm/partials/icon.html" with name="plus" size="15" %}
+              <span>Add Course</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -104,6 +104,10 @@ interface AutoDialerContextValue {
         AutoDialerAttemptDraft,
         | 'attemptState'
         | 'selectedOutcomeCode'
+        | 'interestedStream'
+        | 'interestedSubStream'
+        | 'interestedInstituteIds'
+        | 'interestedCourseIds'
         | 'confirmedDurationSeconds'
         | 'detectedDurationSeconds'
         | 'durationSource'
@@ -815,6 +819,10 @@ export function AutoDialerProvider({ children }: { children: React.ReactNode }) 
           AutoDialerAttemptDraft,
           | 'attemptState'
           | 'selectedOutcomeCode'
+          | 'interestedStream'
+          | 'interestedSubStream'
+          | 'interestedInstituteIds'
+          | 'interestedCourseIds'
           | 'confirmedDurationSeconds'
           | 'detectedDurationSeconds'
           | 'durationSource'

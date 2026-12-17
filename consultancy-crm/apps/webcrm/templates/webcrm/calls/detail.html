@@ -139,6 +139,46 @@
             <span class="crm-dossier-label">Ended at (IST)</span>
             <span class="crm-dossier-value font-monospace">{{ call.ended_at|date:"Y-m-d H:i:s" }}</span>
           </div>
+          {% if call.has_interested_details %}
+            <div class="crm-dossier-item full-span">
+              <span class="crm-dossier-label">Interested stream</span>
+              <span class="crm-dossier-value">
+                {% if call.interested_stream_display %}
+                  <span class="badge bg-primary">{{ call.interested_stream_display }}</span>
+                {% else %}
+                  —
+                {% endif %}
+              </span>
+            </div>
+            <div class="crm-dossier-item full-span">
+              <span class="crm-dossier-label">Interested institutes</span>
+              <span class="crm-dossier-value">
+                {% if call.interested_institutes_snapshot %}
+                  <div class="d-flex flex-wrap gap-1 mt-1">
+                    {% for inst in call.interested_institutes_snapshot %}
+                      <span class="badge bg-info">{{ inst.name }}{% if inst.location %} ({{ inst.location }}){% endif %}</span>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  —
+                {% endif %}
+              </span>
+            </div>
+            <div class="crm-dossier-item full-span">
+              <span class="crm-dossier-label">Interested courses</span>
+              <span class="crm-dossier-value">
+                {% if call.interested_courses_snapshot %}
+                  <div class="d-flex flex-wrap gap-1 mt-1">
+                    {% for course in call.interested_courses_snapshot %}
+                      <span class="badge bg-success">{{ course.name }} &middot; {{ course.institute_name }}</span>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  —
+                {% endif %}
+              </span>
+            </div>
+          {% endif %}
           <div class="crm-dossier-item full-span">
             <span class="crm-dossier-label">Employee call notes</span>
             <span class="crm-dossier-value fw-normal text-secondary">{{ call.employee_notes|default:"—" }}</span>

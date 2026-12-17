@@ -1,0 +1,140 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Upload Fee Structure (CSV / Excel) — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Upload Institute Fee Structure{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <a href="{% url 'webcrm:institute-list' %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>All institutes</span>
+      </a>
+    </div>
+    <h1 class="crm-page-title mt-2">Upload Fee Structure (CSV / Excel)</h1>
+    <div class="crm-page-subtitle">
+      Bulk-import institutes, courses, and fee structures from a <code>.csv</code> or <code>.xlsx</code> file. Existing institute + course entries are updated cleanly without duplicates.
+    </div>
+  </div>
+  <div class="crm-page-actions">
+    <a href="{% url 'webcrm:institute-fee-import-template' %}" class="btn btn-outline-primary">
+      {% include "webcrm/partials/icon.html" with name="download" size="15" %}
+      <span>Download CSV Template</span>
+    </a>
+  </div>
+</div>
+
+{% if import_summary %}
+  <div class="card mb-4 border-success">
+    <div class="card-header">
+      <div class="card-header-title text-success">
+        {% include "webcrm/partials/icon.html" with name="check-circle-2" size="16" %}
+        <span>Import completed</span>
+      </div>
+      <a href="{% url 'webcrm:institute-list' %}" class="btn btn-sm btn-primary">View Institutes</a>
+    </div>
+    <div class="card-body">
+      <div class="row text-center">
+        <div class="col-6 col-md-2 mb-2">
+          <div class="small text-muted">Rows processed</div>
+          <div class="h4 mb-0">{{ import_summary.rows_processed }}</div>
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <div class="small text-muted">Institutes added</div>
+          <div class="h4 mb-0 text-success">{{ import_summary.institutes_created }}</div>
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <div class="small text-muted">Institutes updated</div>
+          <div class="h4 mb-0">{{ import_summary.institutes_updated }}</div>
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <div class="small text-muted">Courses added</div>
+          <div class="h4 mb-0 text-success">{{ import_summary.courses_created }}</div>
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <div class="small text-muted">Courses updated</div>
+          <div class="h4 mb-0 text-primary">{{ import_summary.courses_updated }}</div>
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <div class="small text-muted">Rows skipped</div>
+          <div class="h4 mb-0 {% if import_summary.skipped_rows %}text-warning{% endif %}">{{ import_summary.skipped_rows }}</div>
+        </div>
+      </div>
+
+      {% if import_summary.row_errors %}
+        <div class="mt-3 p-3 bg-light rounded">
+          <div class="fw-semibold small mb-1 text-warning">Skipped row details:</div>
+          <ul class="small mb-0">
+            {% for err in import_summary.row_errors %}
+              <li>{{ err }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}
+
+<div class="row">
+  <div class="col-lg-7 mb-4">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-header-title">Select fee structure file</div>
+      </div>
+      <div class="card-body">
+        <form method="post" enctype="multipart/form-data">
+          {% csrf_token %}
+          <div class="mb-3">
+            <label for="{{ form.default_institute.id_for_label }}" class="form-label">
+              Target institute (optional)
+            </label>
+            {{ form.default_institute }}
+            <div class="form-text">
+              Leave blank if your spreadsheet already has an <strong>Institute Name</strong> column. Select an institute only if your sheet contains courses for a single institute without an Institute column.
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <label for="{{ form.file.id_for_label }}" class="form-label">Spreadsheet file (.csv or .xlsx) *</label>
+            {{ form.file }}
+            {% if form.file.errors %}
+              <div class="text-danger small mt-1">{{ form.file.errors|join:", " }}</div>
+            {% endif %}
+          </div>
+
+          <button type="submit" class="btn btn-primary">
+            {% include "webcrm/partials/icon.html" with name="upload" size="15" %}
+            <span>Import Fee Structure</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-header-title">Supported columns</div>
+      </div>
+      <div class="card-body small text-secondary">
+        <p class="mb-2">Your CSV or Excel (.xlsx) header row can use any of these flexible column names:</p>
+        <ul class="mb-3">
+          <li><strong>Institute Name</strong> (required unless target institute selected) — aliases: <code>Institute</code>, <code>College</code>, <code>University</code></li>
+          <li><strong>Course Name</strong> (required) — aliases: <code>Course</code>, <code>Program</code>, <code>Degree</code></li>
+          <li><strong>Location</strong> — aliases: <code>City</code>, <code>Campus</code></li>
+          <li><strong>Stream</strong> — e.g. <code>Arts</code>, <code>Science (Bioscience)</code>, <code>Science (Pure Science)</code>, <code>Commerce</code></li>
+          <li><strong>Duration</strong> — e.g. <code>4 Years</code>, <code>3 Years</code></li>
+          <li><strong>Total Fee</strong> — numeric or INR formatted (<code>360000</code>, <code>₹3,60,000</code>)</li>
+          <li><strong>Tuition Fee</strong>, <strong>Admission Fee</strong>, <strong>Hostel Fee</strong>, <strong>Other Fee</strong></li>
+          <li><strong>Fee Structure Details</strong> — installment breakdown, scholarship info, remarks</li>
+          <li><strong>Eligibility</strong> — e.g. <code>12th PCB 50%</code></li>
+        </ul>
+        <p class="mb-0 text-muted">
+          Re-uploading the same institute &amp; course updates fees automatically so your callers always see the latest rates.
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

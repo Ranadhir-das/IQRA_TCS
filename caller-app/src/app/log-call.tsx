@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedBackButton } from '../components/AnimatedBackButton.tsx';
 import { ErrorBanner } from '../components/ErrorBanner.tsx';
+import { InterestedPreferencesSection } from '../components/InterestedPreferencesSection.tsx';
 import { KeyboardAwareContainer } from '../components/KeyboardAwareContainer.tsx';
 import type { AppColors } from '../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../context/AppThemeContext.tsx';
@@ -26,9 +27,22 @@ import {
   getCachedActiveCallOutcomes,
   submitCallOutcome,
 } from '../services/calls.ts';
+import {
+  fetchInstitutesCatalog,
+  formatInterestedStreamLabel,
+  getCachedInstitutesCatalog,
+  isInterestedOutcomeCode,
+  pruneCoursesForSelectedInstitutes,
+} from '../services/institutes.ts';
 import { markLeadsMutated } from '../services/leads.ts';
 import { enqueueOutgoingCallForRecordingSync } from '../services/recordingSyncEngine.ts';
-import type { CallOutcome, CallSubmissionResponse } from '../types/index.ts';
+import type {
+  CallOutcome,
+  CallSubmissionResponse,
+  InstituteItem,
+  InterestedStream,
+  InterestedSubStream,
+} from '../types/index.ts';
 import { formatDateTime, formatDurationSeconds } from '../utils/format.ts';
 import {
   IdempotentOperationCoordinator,
@@ -150,6 +164,35 @@ export default function LogCallScreen() {
       ? activeDraft.selectedOutcomeCode
       : ''
   );
+  const [institutes, setInstitutes] = useState<InstituteItem[]>(
+    () => getCachedInstitutesCatalog() ?? []
+  );
+  const [loadingInstitutes, setLoadingInstitutes] = useState<boolean>(
+    () => getCachedInstitutesCatalog() === null
+  );
+  const [institutesError, setInstitutesError] = useState<string | null>(null);
+  const [interestedStream, setInterestedStream] = useState<InterestedStream | ''>(
+    hasMatchingDraft && activeDraft?.interestedStream
+      ? activeDraft.interestedStream
+      : ''
+  );
+  const [interestedSubStream, setInterestedSubStream] = useState<
+    InterestedSubStream | ''
+  >(
+    hasMatchingDraft && activeDraft?.interestedSubStream
+      ? activeDraft.interestedSubStream
+      : ''
+  );
+  const [interestedInstituteIds, setInterestedInstituteIds] = useState<number[]>(
+    hasMatchingDraft && Array.isArray(activeDraft?.interestedInstituteIds)
+      ? activeDraft.interestedInstituteIds
+      : []
+  );
+  const [interestedCourseIds, setInterestedCourseIds] = useState<number[]>(
+    hasMatchingDraft && Array.isArray(activeDraft?.interestedCourseIds)
+      ? activeDraft.interestedCourseIds
+      : []
+  );
   const [durationMinutes, setDurationMinutes] = useState<string>(
     String(Math.floor(initialManualSeconds / 60))
   );
@@ -186,6 +229,26 @@ export default function LogCallScreen() {
       draftHydratedRef.current = true;
       if (activeDraft.selectedOutcomeCode && !selectedOutcomeCode) {
         setSelectedOutcomeCode(activeDraft.selectedOutcomeCode);
+      }
+      if (activeDraft.interestedStream && !interestedStream) {
+        setInterestedStream(activeDraft.interestedStream);
+      }
+      if (activeDraft.interestedSubStream && !interestedSubStream) {
+        setInterestedSubStream(activeDraft.interestedSubStream);
+      }
+      if (
+        Array.isArray(activeDraft.interestedInstituteIds) &&
+        activeDraft.interestedInstituteIds.length > 0 &&
+        interestedInstituteIds.length === 0
+      ) {
+        setInterestedInstituteIds(activeDraft.interestedInstituteIds);
+      }
+      if (
+        Array.isArray(activeDraft.interestedCourseIds) &&
+        activeDraft.interestedCourseIds.length > 0 &&
+        interestedCourseIds.length === 0
+      ) {
+        setInterestedCourseIds(activeDraft.interestedCourseIds);
       }
       if (activeDraft.employeeNotes && !employeeNotes) {
         setEmployeeNotes(activeDraft.employeeNotes);
@@ -235,6 +298,53 @@ export default function LogCallScreen() {
   useEffect(() => {
     void loadOutcomes(false);
   }, [loadOutcomes]);
+
+  const selectedOutcomeObj = outcomes.find(
+    (item) => item.code === selectedOutcomeCode
+  );
+  const isInterestedSelected = isInterestedOutcomeCode(
+    selectedOutcomeCode,
+    selectedOutcomeObj?.label
+  );
+
+  const loadInstitutes = useCallback(async (forceRefresh = false) => {
+    const cached = !forceRefresh ? getCachedInstitutesCatalog() : null;
+    if (cached === null) {
+      setLoadingInstitutes(true);
+    }
+    setInstitutesError(null);
+    try {
+      const list = await fetchInstitutesCatalog(undefined, { forceRefresh });
+      setInstitutes(list);
+    } catch (err) {
+      const fallback = getCachedInstitutesCatalog();
+      if (fallback !== null) {
+        setInstitutes(fallback);
+      } else {
+        setInstitutesError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load institutes. Tap Retry.'
+        );
+      }
+    } finally {
+      setLoadingInstitutes(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isInterestedSelected) {
+      void loadInstitutes(false);
+    }
+  }, [isInterestedSelected, loadInstitutes]);
+
+  const handleChangeInterestedInstitutes = (nextInstituteIds: number[]) => {
+    setInterestedInstituteIds(nextInstituteIds);
+    setInterestedCourseIds((prevCourses) =>
+      pruneCoursesForSelectedInstitutes(institutes, nextInstituteIds, prevCourses)
+    );
+    setSubmitError(null);
+  };
 
   const parsedMinutes = Number(durationMinutes || '0');
   const parsedSeconds = Number(durationSecondsPart || '0');
@@ -316,11 +426,31 @@ export default function LogCallScreen() {
       coordinatorRef.current.reset();
     }
 
+    const effectiveInterestedStream = isInterestedSelected ? interestedStream : '';
+    const effectiveInterestedSubStream =
+      isInterestedSelected && interestedStream === 'SCIENCE'
+        ? interestedSubStream
+        : '';
+    const effectiveInterestedInstituteIds = isInterestedSelected
+      ? interestedInstituteIds
+      : [];
+    const effectiveInterestedCourseIds = isInterestedSelected
+      ? pruneCoursesForSelectedInstitutes(
+          institutes,
+          interestedInstituteIds,
+          interestedCourseIds
+        )
+      : [];
+
     const logicalSignature = JSON.stringify({
       leadId,
       outcomeCode: selectedOutcomeCode,
       durationSeconds: effectiveDurationSeconds,
       notes: trimmedNotes,
+      interestedStream: effectiveInterestedStream,
+      interestedSubStream: effectiveInterestedSubStream,
+      interestedInstituteIds: [...effectiveInterestedInstituteIds].sort((a, b) => a - b),
+      interestedCourseIds: [...effectiveInterestedCourseIds].sort((a, b) => a - b),
     });
 
     setSubmitting(true);
@@ -391,6 +521,10 @@ export default function LogCallScreen() {
 
         await saveDraftProgress({
           selectedOutcomeCode,
+          interestedStream: effectiveInterestedStream,
+          interestedSubStream: effectiveInterestedSubStream,
+          interestedInstituteIds: effectiveInterestedInstituteIds,
+          interestedCourseIds: effectiveInterestedCourseIds,
           confirmedDurationSeconds: effectiveDurationSeconds,
           durationSource: nextDurationSource,
           employeeNotes: trimmedNotes,
@@ -406,6 +540,18 @@ export default function LogCallScreen() {
           started_at: timeWindow.started_at,
           ended_at: timeWindow.ended_at,
           employee_notes: trimmedNotes,
+          ...(effectiveInterestedStream
+            ? { interested_stream: effectiveInterestedStream }
+            : {}),
+          ...(effectiveInterestedSubStream
+            ? { interested_sub_stream: effectiveInterestedSubStream }
+            : {}),
+          ...(effectiveInterestedInstituteIds.length > 0
+            ? { interested_institute_ids: effectiveInterestedInstituteIds }
+            : {}),
+          ...(effectiveInterestedCourseIds.length > 0
+            ? { interested_course_ids: effectiveInterestedCourseIds }
+            : {}),
         });
 
         const wasAutoDetected =
@@ -444,6 +590,18 @@ export default function LogCallScreen() {
               started_at: timeWindow.started_at,
               ended_at: timeWindow.ended_at,
               employee_notes: trimmedNotes,
+              ...(effectiveInterestedStream
+                ? { interested_stream: effectiveInterestedStream }
+                : {}),
+              ...(effectiveInterestedSubStream
+                ? { interested_sub_stream: effectiveInterestedSubStream }
+                : {}),
+              ...(effectiveInterestedInstituteIds.length > 0
+                ? { interested_institute_ids: effectiveInterestedInstituteIds }
+                : {}),
+              ...(effectiveInterestedCourseIds.length > 0
+                ? { interested_course_ids: effectiveInterestedCourseIds }
+                : {}),
             });
           },
           () => computeCallTimestampsFromDuration(effectiveDurationSeconds)
@@ -550,6 +708,33 @@ export default function LogCallScreen() {
                   {call.outcome_label_snapshot || call.outcome_code_snapshot}
                 </Text>
               </View>
+              {call.interested_stream ? (
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Stream</Text>
+                  <Text style={styles.summaryValue}>
+                    {formatInterestedStreamLabel(
+                      call.interested_stream,
+                      call.interested_sub_stream
+                    )}
+                  </Text>
+                </View>
+              ) : null}
+              {call.interested_institutes && call.interested_institutes.length > 0 ? (
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Institutes</Text>
+                  <Text style={styles.summaryValue} numberOfLines={2}>
+                    {call.interested_institutes.map((i) => i.name).join(', ')}
+                  </Text>
+                </View>
+              ) : null}
+              {call.interested_courses && call.interested_courses.length > 0 ? (
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>Courses</Text>
+                  <Text style={styles.summaryValue} numberOfLines={2}>
+                    {call.interested_courses.map((c) => c.name).join(', ')}
+                  </Text>
+                </View>
+              ) : null}
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>
                   {submittedCall.wasAutoDetected ||
@@ -990,6 +1175,37 @@ export default function LogCallScreen() {
             </View>
           )}
         </View>
+
+        {/* Conditional Interested Dropdowns: Stream (+ Science Sub-Stream), Institutes, Courses */}
+        {isInterestedSelected ? (
+          <InterestedPreferencesSection
+            institutes={institutes}
+            loadingInstitutes={loadingInstitutes}
+            institutesError={institutesError}
+            onRetryInstitutes={() => void loadInstitutes(true)}
+            stream={interestedStream}
+            subStream={interestedSubStream}
+            selectedInstituteIds={interestedInstituteIds}
+            selectedCourseIds={interestedCourseIds}
+            disabled={submitting}
+            onChangeStream={(next) => {
+              setInterestedStream(next);
+              if (next !== 'SCIENCE') {
+                setInterestedSubStream('');
+              }
+              setSubmitError(null);
+            }}
+            onChangeSubStream={(next) => {
+              setInterestedSubStream(next);
+              setSubmitError(null);
+            }}
+            onChangeInstituteIds={handleChangeInterestedInstitutes}
+            onChangeCourseIds={(nextIds) => {
+              setInterestedCourseIds(nextIds);
+              setSubmitError(null);
+            }}
+          />
+        ) : null}
 
         {/* Step 3: Optional Employee Notes */}
         <View style={styles.card}>

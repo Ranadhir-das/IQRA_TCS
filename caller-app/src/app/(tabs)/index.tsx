@@ -648,6 +648,32 @@ export default function EmployeeHomeScreen() {
             serverDateYmd={serverDateYmd || undefined}
           />
 
+          {/* Quick Access: Institute Fee Structure Directory */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Institute Fee Structure"
+            onPress={() => router.push('/fee-structure')}
+            style={({ pressed }) => [
+              styles.feeDirectoryCard,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <View style={styles.feeDirectoryIconBox}>
+              <Text style={styles.feeDirectoryIconText}>₹</Text>
+            </View>
+            <View style={styles.feeDirectoryTextCol}>
+              <Text style={styles.feeDirectoryTitle} numberOfLines={1}>
+                Institute Fee Structure
+              </Text>
+              <Text style={styles.feeDirectorySubtitle} numberOfLines={2}>
+                View all partner institutes, available courses &amp; course-wise fees anytime
+              </Text>
+            </View>
+            <View style={styles.paymentLedgerPill}>
+              <Text style={styles.paymentLedgerPillText}>Explore ›</Text>
+            </View>
+          </Pressable>
+
           {/* Responsive Admission Payments Breakdown Card */}
           <Pressable
             accessibilityRole="button"
@@ -1813,5 +1839,45 @@ const createStyles = (colors: AppColors) =>
     },
     buttonPressed: {
       opacity: 0.8,
+    },
+    feeDirectoryCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      marginBottom: 16,
+    },
+    feeDirectoryIconBox: {
+      width: 42,
+      height: 42,
+      borderRadius: 12,
+      backgroundColor: colors.successSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    feeDirectoryIconText: {
+      fontSize: 20,
+      fontWeight: '800',
+      color: colors.success,
+    },
+    feeDirectoryTextCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    feeDirectoryTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.text,
+    },
+    feeDirectorySubtitle: {
+      fontSize: 12,
+      lineHeight: 16.5,
+      color: colors.muted,
+      marginTop: 2,
     },
   });

@@ -1,0 +1,184 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}Institutes &amp; Fee Structures — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}Institutes &amp; Fees{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <h1 class="crm-page-title">Institutes &amp; Fee Structures</h1>
+    <div class="crm-page-subtitle">
+      Manage partner institutes, available courses, and course-wise fee structures shown to callers in the mobile app
+    </div>
+  </div>
+  {% if request.user.is_admin %}
+    <div class="crm-page-actions">
+      <a href="{% url 'webcrm:institute-fee-import' %}" class="btn btn-outline-primary">
+        {% include "webcrm/partials/icon.html" with name="file-spreadsheet" size="16" %}
+        <span>Upload Fees (CSV / Excel)</span>
+      </a>
+      <a href="{% url 'webcrm:institute-create' %}" class="btn btn-primary">
+        {% include "webcrm/partials/icon.html" with name="plus" size="16" %}
+        <span>Add Institute</span>
+      </a>
+    </div>
+  {% endif %}
+</div>
+
+<!-- Quick Stats & Search -->
+<div class="row mb-4">
+  <div class="col-md-6 mb-3 mb-md-0">
+    <div class="card">
+      <div class="card-body d-flex align-items-center justify-content-between">
+        <div>
+          <div class="small text-muted">Active Institutes (Visible to Callers)</div>
+          <div class="h3 mb-0 mt-1 fw-bold">{{ stats.active_institutes }}</div>
+        </div>
+        <span class="badge bg-primary">Live in App</span>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="card">
+      <div class="card-body d-flex align-items-center justify-content-between">
+        <div>
+          <div class="small text-muted">Active Courses with Fee Structure</div>
+          <div class="h3 mb-0 mt-1 fw-bold">{{ stats.active_courses }}</div>
+        </div>
+        <span class="badge bg-success">Interested Dropdown Ready</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Search & Filter Bar -->
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="get" action="{% url 'webcrm:institute-list' %}" class="row align-items-end">
+      <div class="col-md-6">
+        <label for="inst-search" class="form-label">Search institutes or courses</label>
+        <input type="text" id="inst-search" name="search" class="form-control"
+               placeholder="Institute name, location, course name, or stream..."
+               value="{{ filters.search }}">
+      </div>
+      {% if request.user.is_admin %}
+        <div class="col-md-3">
+          <label for="inst-status" class="form-label">Status</label>
+          <select id="inst-status" name="status" class="form-select">
+            <option value="">All statuses</option>
+            <option value="active" {% if filters.status == 'active' %}selected{% endif %}>Active only</option>
+            <option value="inactive" {% if filters.status == 'inactive' %}selected{% endif %}>Inactive only</option>
+          </select>
+        </div>
+      {% endif %}
+      <div class="col-md-3 d-flex justify-content-end gap-2 mt-2 mt-md-0">
+        <button type="submit" class="btn btn-primary btn-sm">
+          {% include "webcrm/partials/icon.html" with name="search" size="14" %}
+          <span>Search</span>
+        </button>
+        <a href="{% url 'webcrm:institute-list' %}" class="btn btn-outline-secondary btn-sm">Clear</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Institutes Table -->
+<div class="card">
+  <div class="card-header">
+    <div class="card-header-title">
+      <span>Partner institutes</span>
+      <span class="crm-mono-tag">{{ page_obj.paginator.count }} total</span>
+    </div>
+    <span class="card-header-sub">Synced live to caller app</span>
+  </div>
+  <div class="card-body-flush">
+    <div class="table-responsive">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Institute</th>
+            <th>Location</th>
+            <th class="text-end">Courses</th>
+            <th>Status</th>
+            <th>Updated (IST)</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inst in page_obj.object_list %}
+            <tr>
+              <td>
+                <a href="{% url 'webcrm:institute-detail' inst.id %}" class="fw-medium">{{ inst.name }}</a>
+                {% if inst.code %}
+                  <div class="small text-muted font-monospace">{{ inst.code }}</div>
+                {% endif %}
+              </td>
+              <td class="text-secondary">{{ inst.location|default:"—" }}</td>
+              <td class="text-end font-monospace">
+                <strong>{{ inst.active_courses_count }}</strong>
+                {% if request.user.is_admin and inst.total_courses_count != inst.active_courses_count %}
+                  <span class="small text-muted">/ {{ inst.total_courses_count }}</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if inst.is_active %}
+                  <span class="badge bg-success"><span class="badge-dot"></span>Active</span>
+                {% else %}
+                  <span class="badge bg-secondary"><span class="badge-dot"></span>Inactive</span>
+                {% endif %}
+              </td>
+              <td class="font-monospace small text-muted">{{ inst.updated_at|date:"Y-m-d H:i" }}</td>
+              <td class="text-end">
+                <div class="d-inline-flex align-items-center gap-1">
+                  <a href="{% url 'webcrm:institute-detail' inst.id %}" class="btn btn-sm btn-primary">
+                    Courses &amp; Fees
+                  </a>
+                  {% if request.user.is_admin %}
+                    <a href="{% url 'webcrm:institute-edit' inst.id %}" class="btn btn-sm btn-outline-secondary">Edit</a>
+                    <form method="post" action="{% url 'webcrm:institute-toggle-active' inst.id %}" class="d-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                      <button type="submit" class="btn btn-sm btn-outline-secondary">
+                        {% if inst.is_active %}Hide{% else %}Activate{% endif %}
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="6">
+                {% include "webcrm/partials/empty_state.html" with icon="building-2" title="No institutes configured yet" description="Add an institute manually or upload a CSV/Excel fee structure sheet to make institutes and courses available to callers." %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if page_obj.paginator.num_pages > 1 %}
+    <div class="crm-pagination-bar">
+      <span class="small text-muted tabular-nums">
+        Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} institutes
+      </span>
+      <ul class="pagination">
+        {% if page_obj.has_previous %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.previous_page_number }}&amp;search={{ filters.search|urlencode }}&amp;status={{ filters.status|urlencode }}">Previous</a>
+          </li>
+        {% endif %}
+        <li class="page-item active">
+          <span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        </li>
+        {% if page_obj.has_next %}
+          <li class="page-item">
+            <a class="page-link" href="?page={{ page_obj.next_page_number }}&amp;search={{ filters.search|urlencode }}&amp;status={{ filters.status|urlencode }}">Next</a>
+          </li>
+        {% endif %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

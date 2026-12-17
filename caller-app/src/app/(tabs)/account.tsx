@@ -15,6 +15,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppUpdateCard } from '../../components/AppUpdateCard.tsx';
 import { BrandLogo } from '../../components/BrandLogo.tsx';
 import { APP_NAME, APP_VERSION } from '../../constants/config.ts';
+import {
+  SUPPORT_EMAIL_CONTACTS,
+  type SupportEmailContact,
+} from '../../constants/support.ts';
 import type { AppColors } from '../../constants/theme.ts';
 import { useAppStyles, useAppTheme } from '../../context/AppThemeContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
@@ -43,6 +47,7 @@ import {
   getInitials,
 } from '../../utils/format.ts';
 import { useResponsiveLayout } from '../../utils/responsive.ts';
+import { openSupportEmailInGmail } from '../../utils/supportEmail.ts';
 
 function ProfileDetailRow({
   label,
@@ -149,6 +154,35 @@ export default function EmployeeAccountScreen() {
       await Promise.all([refreshProfile(), loadPeerStatus(true)]);
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleSupportEmailPress = async (contact: SupportEmailContact) => {
+    const bodyLines = [
+      `Caller: ${user?.full_name?.trim() || user?.username || 'Caller'} (@${user?.username || 'unknown'})`,
+      `App Version: ${APP_NAME} v${APP_VERSION}`,
+      '',
+      'Please describe your query below:',
+      '',
+    ];
+    const result = await openSupportEmailInGmail({
+      email: contact.email,
+      subject: contact.defaultSubject,
+      body: bodyLines.join('\n'),
+    });
+
+    if (!result.opened) {
+      if (result.reason === 'not_configured') {
+        Alert.alert(
+          'Support Email Pending',
+          `${contact.title} email has not been configured yet.`
+        );
+      } else {
+        Alert.alert(
+          'Could Not Open Gmail',
+          `Please ensure Gmail or an email app is installed and contact ${contact.email}.`
+        );
+      }
     }
   };
 
@@ -578,6 +612,27 @@ export default function EmployeeAccountScreen() {
 
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel="Open Institute Fee Structure"
+              onPress={() => router.push('/fee-structure')}
+              style={({ pressed }) => [
+                styles.actionRowButton,
+                styles.actionRowDivider,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <View style={styles.flexOne}>
+                <Text style={styles.preferenceTitle}>
+                  Institute Fee Structure
+                </Text>
+                <Text style={styles.preferenceSubtext}>
+                  Browse all partner institutes, courses &amp; fee structures
+                </Text>
+              </View>
+              <Text style={styles.chevronText}>›</Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
               accessibilityLabel="Open Call Recording Sync Settings"
               onPress={() => router.push('/recording-sync')}
               style={({ pressed }) => [
@@ -645,6 +700,58 @@ export default function EmployeeAccountScreen() {
               colors={colors}
               isLast
             />
+          </View>
+
+          {/* Support Section — Direct Gmail Links */}
+          <View style={styles.sectionCard}>
+            <View style={styles.sectionHeaderWithBadge}>
+              <Text style={styles.sectionCardTitleNoMargin}>Support</Text>
+              <View style={styles.gmailBadge}>
+                <Text style={styles.gmailBadgeText}>Opens Gmail</Text>
+              </View>
+            </View>
+            <Text style={styles.supportIntroText}>
+              Tap any support desk below to compose an email directly in Gmail.
+            </Text>
+
+            {SUPPORT_EMAIL_CONTACTS.map((contact, idx) => {
+              const isLast = idx === SUPPORT_EMAIL_CONTACTS.length - 1;
+              const trimmedEmail = contact.email.trim();
+              return (
+                <Pressable
+                  key={contact.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Email ${contact.title} via Gmail`}
+                  onPress={() => void handleSupportEmailPress(contact)}
+                  style={({ pressed }) => [
+                    styles.supportEmailRow,
+                    !isLast && styles.actionRowDivider,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <View style={styles.supportIconCircle}>
+                    <Text style={styles.supportIconText}>✉</Text>
+                  </View>
+                  <View style={styles.flexOne}>
+                    <Text style={styles.preferenceTitle}>{contact.title}</Text>
+                    <Text
+                      style={
+                        trimmedEmail
+                          ? styles.supportEmailAddress
+                          : styles.preferenceSubtext
+                      }
+                      numberOfLines={1}
+                    >
+                      {trimmedEmail || 'Email not configured yet'}
+                    </Text>
+                    <Text style={styles.supportEmailDesc} numberOfLines={1}>
+                      {contact.description}
+                    </Text>
+                  </View>
+                  <Text style={styles.chevronText}>›</Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           {/* Sign Out */}
@@ -969,5 +1076,58 @@ const createStyles = (colors: AppColors) =>
       fontSize: 11.5,
       fontWeight: '700',
       color: colors.warning,
+    },
+    actionRowDivider: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    gmailBadge: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 3.5,
+      borderRadius: 999,
+      flexShrink: 0,
+    },
+    gmailBadgeText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    supportIntroText: {
+      fontSize: 12.5,
+      lineHeight: 17.5,
+      color: colors.muted,
+      marginBottom: 8,
+    },
+    supportEmailRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingVertical: 11,
+    },
+    supportIconCircle: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: colors.accentSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    supportIconText: {
+      fontSize: 16,
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    supportEmailAddress: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primary,
+      marginTop: 1,
+    },
+    supportEmailDesc: {
+      fontSize: 11.5,
+      color: colors.muted,
+      marginTop: 1,
     },
   });

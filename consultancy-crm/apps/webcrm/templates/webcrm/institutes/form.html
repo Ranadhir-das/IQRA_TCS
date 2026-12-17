@@ -1,0 +1,97 @@
+{% extends "webcrm/base.html" %}
+
+{% block title %}{% if is_edit %}Edit {{ institute.name }}{% else %}Add Institute{% endif %} — IQRA TCS Admin CRM{% endblock %}
+{% block page_heading %}{% if is_edit %}Edit Institute{% else %}Add Institute{% endif %}{% endblock %}
+
+{% block content %}
+<div class="crm-page-header">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <a href="{% if is_edit %}{% url 'webcrm:institute-detail' institute.id %}{% else %}{% url 'webcrm:institute-list' %}{% endif %}" class="btn btn-sm btn-outline-secondary">
+        {% include "webcrm/partials/icon.html" with name="arrow-left" size="14" %}
+        <span>{% if is_edit %}Back to institute{% else %}All institutes{% endif %}</span>
+      </a>
+    </div>
+    <h1 class="crm-page-title mt-2">
+      {% if is_edit %}Edit {{ institute.name }}{% else %}Add partner institute{% endif %}
+    </h1>
+    <div class="crm-page-subtitle">
+      Active institutes appear in the caller app's Interested outcome selector and Institute Fee Structure screen.
+    </div>
+  </div>
+</div>
+
+<div class="row">
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-header-title">Institute details</div>
+      </div>
+      <div class="card-body">
+        <form method="post">
+          {% csrf_token %}
+          {% if form.non_field_errors %}
+            <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+          {% endif %}
+
+          <div class="mb-3">
+            <label for="{{ form.name.id_for_label }}" class="form-label">Institute name *</label>
+            {{ form.name }}
+            {% if form.name.errors %}
+              <div class="text-danger small mt-1">{{ form.name.errors|join:", " }}</div>
+            {% endif %}
+          </div>
+
+          <div class="row">
+            <div class="col-md-6 mb-3">
+              <label for="{{ form.location.id_for_label }}" class="form-label">Location / City</label>
+              {{ form.location }}
+              {% if form.location.errors %}
+                <div class="text-danger small mt-1">{{ form.location.errors|join:", " }}</div>
+              {% endif %}
+            </div>
+            <div class="col-md-3 mb-3">
+              <label for="{{ form.code.id_for_label }}" class="form-label">Short code</label>
+              {{ form.code }}
+              {% if form.code.errors %}
+                <div class="text-danger small mt-1">{{ form.code.errors|join:", " }}</div>
+              {% endif %}
+            </div>
+            <div class="col-md-3 mb-3">
+              <label for="{{ form.display_order.id_for_label }}" class="form-label">Sort order</label>
+              {{ form.display_order }}
+              {% if form.display_order.errors %}
+                <div class="text-danger small mt-1">{{ form.display_order.errors|join:", " }}</div>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label for="{{ form.description.id_for_label }}" class="form-label">Overview / Notes</label>
+            {{ form.description }}
+            {% if form.description.errors %}
+              <div class="text-danger small mt-1">{{ form.description.errors|join:", " }}</div>
+            {% endif %}
+          </div>
+
+          <div class="form-check mb-4">
+            {{ form.is_active }}
+            <label class="form-check-label" for="{{ form.is_active.id_for_label }}">
+              Active (visible to callers in the mobile app)
+            </label>
+          </div>
+
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">
+              <span>{% if is_edit %}Save changes{% else %}Create institute{% endif %}</span>
+            </button>
+            <a href="{% if is_edit %}{% url 'webcrm:institute-detail' institute.id %}{% else %}{% url 'webcrm:institute-list' %}{% endif %}" class="btn btn-outline-secondary">
+              Cancel
+            </a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

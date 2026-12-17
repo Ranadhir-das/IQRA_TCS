@@ -1395,6 +1395,10 @@ export function updateActiveAttemptDraftFields(
       AutoDialerAttemptDraft,
       | 'attemptState'
       | 'selectedOutcomeCode'
+      | 'interestedStream'
+      | 'interestedSubStream'
+      | 'interestedInstituteIds'
+      | 'interestedCourseIds'
       | 'confirmedDurationSeconds'
       | 'detectedDurationSeconds'
       | 'durationSource'

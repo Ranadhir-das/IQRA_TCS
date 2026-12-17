@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 
 from apps.accounts.models import User
+from apps.institutes.models import Institute, InstituteCourse
 from apps.leads.models import Lead
 
 from .models import Call, CallOutcome, CallRecording
@@ -79,8 +80,32 @@ def canonical_timestamp(value):
     )
 
 
+def _dedupe_int_ids(values) -> list[int]:
+    if not values:
+        return []
+    seen: set[int] = set()
+    ordered: list[int] = []
+    for raw in values:
+        val = int(raw)
+        if val not in seen:
+            seen.add(val)
+            ordered.append(val)
+    return ordered
+
+
 def canonical_call_fingerprint(
-    *, caller_id, client_event_id, lead_id, outcome_code, started_at, ended_at, employee_notes
+    *,
+    caller_id,
+    client_event_id,
+    lead_id,
+    outcome_code,
+    started_at,
+    ended_at,
+    employee_notes,
+    interested_stream="",
+    interested_sub_stream="",
+    interested_institute_ids=None,
+    interested_course_ids=None,
 ):
     payload = {
         "schema_version": 1,
@@ -92,6 +117,15 @@ def canonical_call_fingerprint(
         "ended_at": canonical_timestamp(ended_at),
         "employee_notes": normalize_employee_notes(employee_notes),
     }
+    norm_stream = (interested_stream or "").strip().upper()
+    norm_sub_stream = (interested_sub_stream or "").strip().upper()
+    norm_inst_ids = sorted(_dedupe_int_ids(interested_institute_ids))
+    norm_course_ids = sorted(_dedupe_int_ids(interested_course_ids))
+    if norm_stream or norm_sub_stream or norm_inst_ids or norm_course_ids:
+        payload["interested_stream"] = norm_stream
+        payload["interested_sub_stream"] = norm_sub_stream
+        payload["interested_institute_ids"] = norm_inst_ids
+        payload["interested_course_ids"] = norm_course_ids
     encoded = json.dumps(
         payload,
         sort_keys=True,
@@ -126,6 +160,105 @@ def _validate_call_times(*, started_at, ended_at, now):
     return int(elapsed.total_seconds())
 
 
+def _resolve_interested_snapshots(
+    *,
+    interested_stream: str,
+    interested_sub_stream: str,
+    interested_institute_ids: list[int],
+    interested_course_ids: list[int],
+) -> tuple[str, str, list[dict], list[dict]]:
+    norm_stream = (interested_stream or "").strip().upper()
+    norm_sub_stream = (interested_sub_stream or "").strip().upper()
+    valid_streams = {choice for choice, _ in Call.InterestedStream.choices}
+    valid_sub_streams = {choice for choice, _ in Call.InterestedSubStream.choices}
+
+    if norm_stream and norm_stream not in valid_streams:
+        raise ValidationError({"interested_stream": "Invalid stream selection."})
+    if norm_sub_stream:
+        if norm_stream != Call.InterestedStream.SCIENCE:
+            raise ValidationError(
+                {
+                    "interested_sub_stream": (
+                        "Sub-stream is only applicable when Science stream is selected."
+                    )
+                }
+            )
+        if norm_sub_stream not in valid_sub_streams:
+            raise ValidationError({"interested_sub_stream": "Invalid Science sub-stream selection."})
+
+    inst_ids = _dedupe_int_ids(interested_institute_ids)
+    course_ids = _dedupe_int_ids(interested_course_ids)
+
+    institutes_snapshot: list[dict] = []
+    selected_inst_id_set: set[int] = set()
+    if inst_ids:
+        institutes_by_id = {
+            inst.pk: inst
+            for inst in Institute.objects.filter(pk__in=inst_ids, is_active=True)
+        }
+        missing = [pk for pk in inst_ids if pk not in institutes_by_id]
+        if missing:
+            raise ValidationError(
+                {"interested_institute_ids": "One or more selected institutes are unavailable."}
+            )
+        for pk in inst_ids:
+            inst = institutes_by_id[pk]
+            selected_inst_id_set.add(pk)
+            institutes_snapshot.append(
+                {
+                    "id": inst.pk,
+                    "name": inst.name,
+                    "location": inst.location,
+                }
+            )
+
+    courses_snapshot: list[dict] = []
+    if course_ids:
+        if not selected_inst_id_set:
+            raise ValidationError(
+                {
+                    "interested_course_ids": (
+                        "Select at least one institute before selecting courses."
+                    )
+                }
+            )
+        courses_by_id = {
+            course.pk: course
+            for course in InstituteCourse.objects.select_related("institute").filter(
+                pk__in=course_ids,
+                is_active=True,
+                institute__is_active=True,
+            )
+        }
+        missing_courses = [pk for pk in course_ids if pk not in courses_by_id]
+        if missing_courses:
+            raise ValidationError(
+                {"interested_course_ids": "One or more selected courses are unavailable."}
+            )
+        for pk in course_ids:
+            course = courses_by_id[pk]
+            if course.institute_id not in selected_inst_id_set:
+                raise ValidationError(
+                    {
+                        "interested_course_ids": (
+                            "Selected courses must belong to the selected institutes."
+                        )
+                    }
+                )
+            eff_fee = course.effective_total_fee
+            courses_snapshot.append(
+                {
+                    "id": course.pk,
+                    "institute_id": course.institute_id,
+                    "institute_name": course.institute.name,
+                    "name": course.name,
+                    "total_fee": f"{eff_fee:.2f}" if eff_fee is not None else None,
+                }
+            )
+
+    return norm_stream, norm_sub_stream, institutes_snapshot, courses_snapshot
+
+
 def submit_call(
     *,
     caller,
@@ -134,7 +267,11 @@ def submit_call(
     outcome_code,
     started_at,
     ended_at,
-    employee_notes,
+    employee_notes="",
+    interested_stream="",
+    interested_sub_stream="",
+    interested_institute_ids=None,
+    interested_course_ids=None,
 ):
     """Create one call or return the existing call for an identical retry.
 
@@ -142,6 +279,11 @@ def submit_call(
     lock matches assignment, archive, and bulk-assignment code paths.
     """
     normalized_notes = normalize_employee_notes(employee_notes)
+    norm_stream = (interested_stream or "").strip().upper()
+    norm_sub_stream = (interested_sub_stream or "").strip().upper()
+    norm_inst_ids = _dedupe_int_ids(interested_institute_ids)
+    norm_course_ids = _dedupe_int_ids(interested_course_ids)
+
     fingerprint = canonical_call_fingerprint(
         caller_id=caller.pk,
         client_event_id=client_event_id,
@@ -150,6 +292,10 @@ def submit_call(
         started_at=started_at,
         ended_at=ended_at,
         employee_notes=normalized_notes,
+        interested_stream=norm_stream,
+        interested_sub_stream=norm_sub_stream,
+        interested_institute_ids=norm_inst_ids,
+        interested_course_ids=norm_course_ids,
     )
 
     existing = Call.objects.filter(
@@ -204,6 +350,17 @@ def submit_call(
             ended_at=ended_at,
             now=timezone.now(),
         )
+        (
+            validated_stream,
+            validated_sub_stream,
+            institutes_snapshot,
+            courses_snapshot,
+        ) = _resolve_interested_snapshots(
+            interested_stream=norm_stream,
+            interested_sub_stream=norm_sub_stream,
+            interested_institute_ids=norm_inst_ids,
+            interested_course_ids=norm_course_ids,
+        )
         # Recompute after locking the outcome so the inserted fingerprint is
         # bound to the stable code read from the locked database row.
         fingerprint = canonical_call_fingerprint(
@@ -214,6 +371,10 @@ def submit_call(
             started_at=started_at,
             ended_at=ended_at,
             employee_notes=normalized_notes,
+            interested_stream=validated_stream,
+            interested_sub_stream=validated_sub_stream,
+            interested_institute_ids=norm_inst_ids,
+            interested_course_ids=norm_course_ids,
         )
 
         try:
@@ -230,6 +391,10 @@ def submit_call(
                     duration_seconds=duration_seconds,
                     request_fingerprint=fingerprint,
                     employee_notes=normalized_notes,
+                    interested_stream=validated_stream,
+                    interested_sub_stream=validated_sub_stream,
+                    interested_institutes_snapshot=institutes_snapshot,
+                    interested_courses_snapshot=courses_snapshot,
                 )
         except IntegrityError:
             existing = Call.objects.filter(
@@ -240,13 +405,26 @@ def submit_call(
                 raise
             return _return_existing_or_conflict(existing, fingerprint)
 
+        lead_update_fields: list[str] = []
         next_lead_status = resolve_lead_status_for_call_outcome(
             lead.status,
             outcome.code,
         )
         if next_lead_status != lead.status:
             lead.status = next_lead_status
-            lead.save(update_fields=["status", "updated_at"])
+            lead_update_fields.append("status")
+
+        if validated_stream and not (lead.stream_12th or "").strip():
+            lead.stream_12th = call.interested_stream_display[:120]
+            lead_update_fields.append("stream_12th")
+
+        if courses_snapshot and not (lead.course_interest or "").strip():
+            course_labels = list(dict.fromkeys(c["name"] for c in courses_snapshot if c.get("name")))
+            lead.course_interest = ", ".join(course_labels)[:200]
+            lead_update_fields.append("course_interest")
+
+        if lead_update_fields:
+            lead.save(update_fields=[*lead_update_fields, "updated_at"])
 
         return call, True
 

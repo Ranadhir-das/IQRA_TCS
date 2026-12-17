@@ -179,9 +179,58 @@ export interface CallOutcome {
   display_order: number;
 }
 
+export type InterestedStream = 'ARTS' | 'SCIENCE' | 'COMMERCE';
+
+export type InterestedSubStream = 'BIOSCIENCE' | 'PURE_SCIENCE';
+
+export interface InterestedInstituteSnapshot {
+  id: number;
+  name: string;
+  location?: string;
+}
+
+export interface InterestedCourseSnapshot {
+  id: number;
+  institute_id: number;
+  institute_name: string;
+  name: string;
+  total_fee?: string | null;
+}
+
+export interface InstituteCourseItem {
+  id: number;
+  institute_id: number;
+  institute_name: string;
+  name: string;
+  stream: string;
+  duration: string;
+  total_fee: string | null;
+  effective_total_fee: string | null;
+  tuition_fee: string | null;
+  admission_fee: string | null;
+  hostel_fee: string | null;
+  other_fee: string | null;
+  fee_structure_details: string;
+  eligibility: string;
+  is_active: boolean;
+  display_order: number;
+}
+
+export interface InstituteItem {
+  id: number;
+  name: string;
+  code: string;
+  location: string;
+  description: string;
+  is_active: boolean;
+  display_order: number;
+  courses_count: number;
+  courses: InstituteCourseItem[];
+}
+
 /**
  * Request body for `POST /api/v1/calls/` (`CallSubmissionSerializer`).
- * Note: Only these 6 fields are accepted by the backend serializer.
+ * Optional interested qualification fields are included only when populated.
  * `duration_seconds` is computed server-side from `started_at` and `ended_at`.
  */
 export interface CallSubmissionRequest {
@@ -191,6 +240,10 @@ export interface CallSubmissionRequest {
   started_at: string;
   ended_at: string;
   employee_notes?: string;
+  interested_stream?: InterestedStream | '';
+  interested_sub_stream?: InterestedSubStream | '';
+  interested_institute_ids?: number[];
+  interested_course_ids?: number[];
 }
 
 /**
@@ -207,6 +260,10 @@ export interface CallSubmissionResponse {
   ended_at: string;
   duration_seconds: number;
   employee_notes: string;
+  interested_stream?: InterestedStream | '';
+  interested_sub_stream?: InterestedSubStream | '';
+  interested_institutes?: InterestedInstituteSnapshot[];
+  interested_courses?: InterestedCourseSnapshot[];
   has_recording?: boolean;
   recording_duration_seconds?: number | null;
   created_at: string;
@@ -228,6 +285,10 @@ export interface CallHistoryItem {
   ended_at: string;
   duration_seconds: number;
   employee_notes: string;
+  interested_stream?: InterestedStream | '';
+  interested_sub_stream?: InterestedSubStream | '';
+  interested_institutes?: InterestedInstituteSnapshot[];
+  interested_courses?: InterestedCourseSnapshot[];
   has_recording?: boolean;
   recording_duration_seconds?: number | null;
   created_at: string;
@@ -384,6 +445,10 @@ export interface AutoDialerAttemptDraft {
   /** True if an incoming call (CALL_STATE_RINGING) interrupted or overlapped the outgoing attempt. */
   interruptedByIncomingCall?: boolean;
   selectedOutcomeCode?: string;
+  interestedStream?: InterestedStream | '';
+  interestedSubStream?: InterestedSubStream | '';
+  interestedInstituteIds?: number[];
+  interestedCourseIds?: number[];
   confirmedDurationSeconds?: number;
   employeeNotes?: string;
   frozenStartedAtIso?: string;

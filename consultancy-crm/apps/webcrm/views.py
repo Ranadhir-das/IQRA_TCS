@@ -90,11 +90,20 @@ from apps.reports.services import (
     resolve_kolkata_period,
 )
 
+from apps.institutes.imports import (
+    FEE_STRUCTURE_TEMPLATE_CSV,
+    import_fee_structure_upload,
+)
+from apps.institutes.models import Institute, InstituteCourse
+
 from .forms import (
     AdminWebLoginForm,
     AdmissionForm,
     AppReleaseUploadForm,
     EmployeeRewardForm,
+    InstituteCourseForm,
+    InstituteFeeImportForm,
+    InstituteForm,
     LeadForm,
     LeadImportUploadForm,
     ManagerCreateForm,
@@ -4283,3 +4292,380 @@ def manager_reset_password_view(request, pk: int):
         f"Password for manager '{manager.username}' has been reset.",
     )
     return redirect("webcrm:manager-detail", pk=pk)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Partner Institutes, Courses & Fee Structures (/crm/institutes/)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@crm_staff_required
+@require_GET_or_HEAD
+def institute_list_view(request):
+    """GET /crm/institutes/ — Browse partner institutes, courses, and fee structures."""
+    search = (request.GET.get("search") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip().lower()
+
+    qs = Institute.objects.annotate(
+        total_courses_count=Count("courses", distinct=True),
+        active_courses_count=Count("courses", filter=Q(courses__is_active=True), distinct=True),
+    )
+    if not request.user.is_admin:
+        qs = qs.filter(is_active=True)
+    elif status_filter == "active":
+        qs = qs.filter(is_active=True)
+    elif status_filter == "inactive":
+        qs = qs.filter(is_active=False)
+
+    if search:
+        qs = qs.filter(
+            Q(name__icontains=search)
+            | Q(code__icontains=search)
+            | Q(location__icontains=search)
+            | Q(courses__name__icontains=search)
+            | Q(courses__stream__icontains=search)
+        ).distinct()
+
+    qs = qs.order_by("display_order", "name", "id")
+    paginator = Paginator(qs, 25)
+    page_obj = paginator.get_page(request.GET.get("page") or 1)
+
+    total_institutes = Institute.objects.filter(is_active=True).count()
+    total_courses = InstituteCourse.objects.filter(
+        is_active=True, institute__is_active=True
+    ).count()
+
+    return render(
+        request,
+        "webcrm/institutes/list.html",
+        {
+            "active_nav": "institutes",
+            "page_obj": page_obj,
+            "filters": {
+                "search": search,
+                "status": status_filter,
+            },
+            "stats": {
+                "active_institutes": total_institutes,
+                "active_courses": total_courses,
+            },
+        },
+    )
+
+
+@crm_admin_required
+def institute_create_view(request):
+    """GET/POST /crm/institutes/create/ — Add a new partner institute."""
+    if request.method == "POST":
+        form = InstituteForm(request.POST)
+        if form.is_valid():
+            cd = form.cleaned_data
+            institute = Institute.objects.create(
+                name=cd["name"],
+                code=cd.get("code") or "",
+                location=cd.get("location") or "",
+                description=cd.get("description") or "",
+                display_order=cd.get("display_order") or 0,
+                is_active=bool(cd.get("is_active", True)),
+                created_by=request.user,
+            )
+            messages.success(
+                request,
+                f"Institute '{institute.name}' created. You can now add courses and fee structures below.",
+            )
+            return redirect("webcrm:institute-detail", pk=institute.pk)
+    else:
+        form = InstituteForm(initial={"is_active": True, "display_order": 0})
+
+    return render(
+        request,
+        "webcrm/institutes/form.html",
+        {
+            "active_nav": "institutes",
+            "form": form,
+            "is_edit": False,
+        },
+    )
+
+
+@crm_staff_required
+@require_GET_or_HEAD
+def institute_detail_view(request, pk: int):
+    """GET /crm/institutes/<pk>/ — Inspect institute courses, fee structures, and manage courses."""
+    qs = Institute.objects.all()
+    if not request.user.is_admin:
+        qs = qs.filter(is_active=True)
+    institute = get_object_or_404(qs, pk=pk)
+
+    courses_qs = institute.courses.order_by("display_order", "name", "id")
+    if not request.user.is_admin:
+        courses_qs = courses_qs.filter(is_active=True)
+    courses = list(courses_qs)
+
+    course_form = InstituteCourseForm(
+        institute=institute,
+        initial={"is_active": True, "display_order": 0},
+    )
+    return render(
+        request,
+        "webcrm/institutes/detail.html",
+        {
+            "active_nav": "institutes",
+            "institute": institute,
+            "courses": courses,
+            "course_form": course_form,
+        },
+    )
+
+
+@crm_admin_required
+def institute_edit_view(request, pk: int):
+    """GET/POST /crm/institutes/<pk>/edit/ — Edit institute details."""
+    institute = get_object_or_404(Institute, pk=pk)
+    if request.method == "POST":
+        form = InstituteForm(request.POST, instance=institute)
+        if form.is_valid():
+            cd = form.cleaned_data
+            institute.name = cd["name"]
+            institute.code = cd.get("code") or ""
+            institute.location = cd.get("location") or ""
+            institute.description = cd.get("description") or ""
+            institute.display_order = cd.get("display_order") or 0
+            institute.is_active = bool(cd.get("is_active", False))
+            institute.save()
+            messages.success(request, f"Updated institute '{institute.name}'.")
+            return redirect("webcrm:institute-detail", pk=institute.pk)
+    else:
+        form = InstituteForm(
+            instance=institute,
+            initial={
+                "name": institute.name,
+                "code": institute.code,
+                "location": institute.location,
+                "description": institute.description,
+                "display_order": institute.display_order,
+                "is_active": institute.is_active,
+            },
+        )
+
+    return render(
+        request,
+        "webcrm/institutes/form.html",
+        {
+            "active_nav": "institutes",
+            "form": form,
+            "institute": institute,
+            "is_edit": True,
+        },
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def institute_toggle_active_view(request, pk: int):
+    """POST /crm/institutes/<pk>/toggle-active/ — Activate or deactivate an institute."""
+    institute = get_object_or_404(Institute, pk=pk)
+    institute.is_active = not institute.is_active
+    institute.save(update_fields=["is_active", "updated_at"])
+    state_label = "activated" if institute.is_active else "deactivated"
+    messages.success(request, f"Institute '{institute.name}' {state_label}.")
+    return redirect(_safe_next_url(request, default_name="webcrm:institute-list"))
+
+
+@crm_admin_required
+@require_POST_only
+def institute_delete_view(request, pk: int):
+    """POST /crm/institutes/<pk>/delete/ — Permanently delete an institute and its courses."""
+    institute = get_object_or_404(Institute, pk=pk)
+    name = institute.name
+    institute.delete()
+    messages.success(request, f"Deleted institute '{name}' and its courses.")
+    return redirect("webcrm:institute-list")
+
+
+@crm_admin_required
+@require_POST_only
+def institute_course_create_view(request, pk: int):
+    """POST /crm/institutes/<pk>/courses/add/ — Add a course and fee structure to an institute."""
+    institute = get_object_or_404(Institute, pk=pk)
+    form = InstituteCourseForm(request.POST, institute=institute)
+    if form.is_valid():
+        cd = form.cleaned_data
+        course = InstituteCourse.objects.create(
+            institute=institute,
+            name=cd["name"],
+            stream=cd.get("stream") or "",
+            duration=cd.get("duration") or "",
+            total_fee=cd.get("total_fee"),
+            tuition_fee=cd.get("tuition_fee"),
+            admission_fee=cd.get("admission_fee"),
+            hostel_fee=cd.get("hostel_fee"),
+            other_fee=cd.get("other_fee"),
+            eligibility=cd.get("eligibility") or "",
+            fee_structure_details=cd.get("fee_structure_details") or "",
+            display_order=cd.get("display_order") or 0,
+            is_active=bool(cd.get("is_active", True)),
+        )
+        messages.success(
+            request,
+            f"Added course '{course.name}' to '{institute.name}'.",
+        )
+        return redirect("webcrm:institute-detail", pk=institute.pk)
+
+    courses = list(institute.courses.order_by("display_order", "name", "id"))
+    return render(
+        request,
+        "webcrm/institutes/detail.html",
+        {
+            "active_nav": "institutes",
+            "institute": institute,
+            "courses": courses,
+            "course_form": form,
+        },
+        status=400,
+    )
+
+
+@crm_admin_required
+def institute_course_edit_view(request, pk: int):
+    """GET/POST /crm/institutes/courses/<pk>/edit/ — Edit a course & its fee structure."""
+    course = get_object_or_404(InstituteCourse.objects.select_related("institute"), pk=pk)
+    if request.method == "POST":
+        form = InstituteCourseForm(
+            request.POST,
+            institute=course.institute,
+            instance=course,
+        )
+        if form.is_valid():
+            cd = form.cleaned_data
+            course.name = cd["name"]
+            course.stream = cd.get("stream") or ""
+            course.duration = cd.get("duration") or ""
+            course.total_fee = cd.get("total_fee")
+            course.tuition_fee = cd.get("tuition_fee")
+            course.admission_fee = cd.get("admission_fee")
+            course.hostel_fee = cd.get("hostel_fee")
+            course.other_fee = cd.get("other_fee")
+            course.eligibility = cd.get("eligibility") or ""
+            course.fee_structure_details = cd.get("fee_structure_details") or ""
+            course.display_order = cd.get("display_order") or 0
+            course.is_active = bool(cd.get("is_active", False))
+            course.save()
+            messages.success(
+                request,
+                f"Updated course '{course.name}' under '{course.institute.name}'.",
+            )
+            return redirect("webcrm:institute-detail", pk=course.institute_id)
+    else:
+        form = InstituteCourseForm(
+            institute=course.institute,
+            instance=course,
+            initial={
+                "name": course.name,
+                "stream": course.stream,
+                "duration": course.duration,
+                "total_fee": course.total_fee,
+                "tuition_fee": course.tuition_fee,
+                "admission_fee": course.admission_fee,
+                "hostel_fee": course.hostel_fee,
+                "other_fee": course.other_fee,
+                "eligibility": course.eligibility,
+                "fee_structure_details": course.fee_structure_details,
+                "display_order": course.display_order,
+                "is_active": course.is_active,
+            },
+        )
+
+    return render(
+        request,
+        "webcrm/institutes/course_form.html",
+        {
+            "active_nav": "institutes",
+            "course": course,
+            "institute": course.institute,
+            "form": form,
+        },
+    )
+
+
+@crm_admin_required
+@require_POST_only
+def institute_course_toggle_active_view(request, pk: int):
+    """POST /crm/institutes/courses/<pk>/toggle-active/ — Activate or deactivate a course."""
+    course = get_object_or_404(InstituteCourse.objects.select_related("institute"), pk=pk)
+    course.is_active = not course.is_active
+    course.save(update_fields=["is_active", "updated_at"])
+    state_label = "activated" if course.is_active else "deactivated"
+    messages.success(request, f"Course '{course.name}' {state_label}.")
+    return redirect("webcrm:institute-detail", pk=course.institute_id)
+
+
+@crm_admin_required
+@require_POST_only
+def institute_course_delete_view(request, pk: int):
+    """POST /crm/institutes/courses/<pk>/delete/ — Remove a course from an institute."""
+    course = get_object_or_404(InstituteCourse.objects.select_related("institute"), pk=pk)
+    inst_id = course.institute_id
+    name = course.name
+    course.delete()
+    messages.success(request, f"Deleted course '{name}'.")
+    return redirect("webcrm:institute-detail", pk=inst_id)
+
+
+@crm_admin_required
+def institute_fee_import_view(request):
+    """GET/POST /crm/institutes/import/ — Bulk upload Institutes, Courses & Fee Structures via CSV/Excel."""
+    import_summary = None
+    initial = {}
+    preselect_id = request.GET.get("institute_id")
+    if preselect_id and preselect_id.isdigit():
+        initial["default_institute"] = int(preselect_id)
+
+    if request.method == "POST":
+        form = InstituteFeeImportForm(request.POST, request.FILES)
+        if form.is_valid():
+            uploaded = form.cleaned_data["file"]
+            default_institute = form.cleaned_data.get("default_institute")
+            try:
+                import_summary = import_fee_structure_upload(
+                    uploaded,
+                    actor=request.user,
+                    default_institute=default_institute,
+                )
+                messages.success(
+                    request,
+                    (
+                        f"Fee structure import completed: "
+                        f"{import_summary.institutes_created} new institute(s), "
+                        f"{import_summary.courses_created} new course(s), "
+                        f"{import_summary.courses_updated} updated course(s)."
+                    ),
+                )
+            except ImportFileError as exc:
+                form.add_error("file", str(exc))
+    else:
+        form = InstituteFeeImportForm(initial=initial)
+
+    return render(
+        request,
+        "webcrm/institutes/import.html",
+        {
+            "active_nav": "institutes",
+            "form": form,
+            "import_summary": import_summary,
+        },
+    )
+
+
+@crm_admin_required
+@require_GET_or_HEAD
+def institute_fee_import_template_view(request):
+    """GET /crm/institutes/import/template/ — Download sample CSV fee structure template."""
+    response = HttpResponse(
+        FEE_STRUCTURE_TEMPLATE_CSV.encode("utf-8-sig"),
+        content_type="text/csv; charset=utf-8",
+    )
+    response["Content-Disposition"] = (
+        'attachment; filename="iqra_institute_fee_structure_template.csv"'
+    )
+    return response

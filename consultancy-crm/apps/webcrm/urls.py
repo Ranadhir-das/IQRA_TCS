@@ -90,4 +90,42 @@ urlpatterns = [
     path("stars-points/award/", views.recognition_award_view, name="recognition-award"),
     path("stars-points/export/", views.recognition_export_view, name="recognition-export"),
     path("stars-points/<int:pk>/revoke/", views.recognition_revoke_view, name="recognition-revoke"),
+
+    # Partner Institutes, Courses & Fee Structures
+    path("institutes/", views.institute_list_view, name="institute-list"),
+    path("institutes/create/", views.institute_create_view, name="institute-create"),
+    path("institutes/import/", views.institute_fee_import_view, name="institute-fee-import"),
+    path(
+        "institutes/import/template/",
+        views.institute_fee_import_template_view,
+        name="institute-fee-import-template",
+    ),
+    path("institutes/<int:pk>/", views.institute_detail_view, name="institute-detail"),
+    path("institutes/<int:pk>/edit/", views.institute_edit_view, name="institute-edit"),
+    path(
+        "institutes/<int:pk>/toggle-active/",
+        views.institute_toggle_active_view,
+        name="institute-toggle-active",
+    ),
+    path("institutes/<int:pk>/delete/", views.institute_delete_view, name="institute-delete"),
+    path(
+        "institutes/<int:pk>/courses/add/",
+        views.institute_course_create_view,
+        name="institute-course-create",
+    ),
+    path(
+        "institutes/courses/<int:pk>/edit/",
+        views.institute_course_edit_view,
+        name="institute-course-edit",
+    ),
+    path(
+        "institutes/courses/<int:pk>/toggle-active/",
+        views.institute_course_toggle_active_view,
+        name="institute-course-toggle-active",
+    ),
+    path(
+        "institutes/courses/<int:pk>/delete/",
+        views.institute_course_delete_view,
+        name="institute-course-delete",
+    ),
 ]

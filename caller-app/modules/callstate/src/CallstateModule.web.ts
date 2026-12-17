@@ -24,6 +24,9 @@ class CallstateWebModule extends NativeModule<{}> {
     throw new Error('Native direct calling is only supported on Android.');
   }
   openDialer(_phoneNumber: string) {}
+  openGmailCompose(_email: string, _subject: string, _body: string) {
+    return false;
+  }
 }
 
 export default registerWebModule(CallstateWebModule, 'CallstateModule');

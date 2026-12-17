@@ -81,6 +81,9 @@ urlpatterns = [
     # Employee Stars & Points Recognition
     path("api/v1/recognition/", include("apps.recognition.api.urls")),
 
+    # Partner Institutes, Courses & Fee Structures
+    path("api/v1/institutes/", include("apps.institutes.api.urls")),
+
     # Public New-User App Download Page & Direct APK Link
     path("download/", public_app_download_page, name="public-app-download"),
     path("download/apk/", public_app_download_apk, name="public-app-download-apk"),

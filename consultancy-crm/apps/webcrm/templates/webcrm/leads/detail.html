@@ -264,6 +264,17 @@
                   <td class="fw-medium">{{ call.caller_username_snapshot }}</td>
                   <td>
                     <span class="badge bg-info"><span class="badge-dot"></span>{{ call.outcome_label_snapshot }}</span>
+                    {% if call.has_interested_details %}
+                      <div class="small text-primary mt-1">
+                        {% if call.interested_stream_display %}{{ call.interested_stream_display }}{% endif %}
+                        {% if call.interested_institutes_snapshot %}
+                          &middot; {{ call.interested_institutes_snapshot|length }} institute{{ call.interested_institutes_snapshot|length|pluralize }}
+                        {% endif %}
+                        {% if call.interested_courses_snapshot %}
+                          &middot; {{ call.interested_courses_snapshot|length }} course{{ call.interested_courses_snapshot|length|pluralize }}
+                        {% endif %}
+                      </div>
+                    {% endif %}
                   </td>
                   <td class="text-end font-monospace">{{ call.duration_seconds }}s</td>
                   <td class="text-end">

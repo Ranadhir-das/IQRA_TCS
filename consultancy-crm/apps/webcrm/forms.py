@@ -657,3 +657,213 @@ class ManagerUpdateForm(forms.Form):
         ):
             raise forms.ValidationError("A user with this email already exists.")
         return email
+
+
+class InstituteForm(forms.Form):
+    """Form for creating and editing partner Institutes."""
+
+    name = forms.CharField(
+        max_length=200,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "e.g. IQRA Institute of Technology"}
+        ),
+    )
+    code = forms.CharField(
+        max_length=50,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control font-monospace", "placeholder": "e.g. IQRA-TECH"}
+        ),
+    )
+    location = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "e.g. Kolkata, West Bengal"}
+        ),
+    )
+    description = forms.CharField(
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Optional institute overview, campus highlights, or hostel info",
+            }
+        ),
+    )
+    display_order = forms.IntegerField(
+        min_value=0,
+        required=False,
+        initial=0,
+        widget=forms.NumberInput(attrs={"class": "form-control", "min": "0"}),
+    )
+    is_active = forms.BooleanField(
+        required=False,
+        initial=True,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        super().__init__(*args, **kwargs)
+
+    def clean_name(self) -> str:
+        from apps.institutes.models import Institute
+
+        cleaned = (self.cleaned_data.get("name") or "").strip()
+        if not cleaned:
+            raise forms.ValidationError("Institute name is required.")
+        qs = Institute.objects.filter(name__iexact=cleaned)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError("An institute with this name already exists.")
+        return cleaned
+
+
+class InstituteCourseForm(forms.Form):
+    """Form for adding or editing a Course and its Fee Structure under an Institute."""
+
+    name = forms.CharField(
+        max_length=200,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "e.g. B.Tech Computer Science, B.Sc Nursing, BBA"}
+        ),
+    )
+    stream = forms.CharField(
+        max_length=80,
+        required=False,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "list": "course-stream-suggestions",
+                "placeholder": "e.g. Science (Pure Science), Science (Bioscience), Arts, Commerce, All",
+            }
+        ),
+    )
+    duration = forms.CharField(
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "e.g. 4 Years / 8 Semesters"}
+        ),
+    )
+    total_fee = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=0,
+        required=False,
+        widget=forms.NumberInput(
+            attrs={"class": "form-control", "step": "0.01", "min": "0", "placeholder": "e.g. 360000"}
+        ),
+    )
+    tuition_fee = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=0,
+        required=False,
+        widget=forms.NumberInput(
+            attrs={"class": "form-control", "step": "0.01", "min": "0", "placeholder": "e.g. 320000"}
+        ),
+    )
+    admission_fee = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=0,
+        required=False,
+        widget=forms.NumberInput(
+            attrs={"class": "form-control", "step": "0.01", "min": "0", "placeholder": "e.g. 25000"}
+        ),
+    )
+    hostel_fee = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=0,
+        required=False,
+        widget=forms.NumberInput(
+            attrs={"class": "form-control", "step": "0.01", "min": "0", "placeholder": "e.g. 60000"}
+        ),
+    )
+    other_fee = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=0,
+        required=False,
+        widget=forms.NumberInput(
+            attrs={"class": "form-control", "step": "0.01", "min": "0", "placeholder": "e.g. 15000"}
+        ),
+    )
+    eligibility = forms.CharField(
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "e.g. 12th PCM with min 50%"}
+        ),
+    )
+    fee_structure_details = forms.CharField(
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 3,
+                "placeholder": "Semester-wise installments, scholarship rules, exam fees, remarks...",
+            }
+        ),
+    )
+    display_order = forms.IntegerField(
+        min_value=0,
+        required=False,
+        initial=0,
+        widget=forms.NumberInput(attrs={"class": "form-control", "min": "0"}),
+    )
+    is_active = forms.BooleanField(
+        required=False,
+        initial=True,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+
+    def __init__(self, *args, institute=None, instance=None, **kwargs):
+        self.institute = institute
+        self.instance = instance
+        super().__init__(*args, **kwargs)
+
+    def clean_name(self) -> str:
+        from apps.institutes.models import InstituteCourse
+
+        cleaned = (self.cleaned_data.get("name") or "").strip()
+        if not cleaned:
+            raise forms.ValidationError("Course name is required.")
+        if self.institute is not None:
+            qs = InstituteCourse.objects.filter(institute=self.institute, name__iexact=cleaned)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise forms.ValidationError(
+                    "This course already exists for the selected institute."
+                )
+        return cleaned
+
+
+class InstituteFeeImportForm(forms.Form):
+    """Upload CSV / XLSX fee structure spreadsheet for bulk institute & course upsert."""
+
+    default_institute = forms.ModelChoiceField(
+        queryset=None,
+        required=False,
+        empty_label="— Detect institute from spreadsheet column —",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    file = forms.FileField(
+        widget=forms.ClearableFileInput(
+            attrs={"class": "form-control", "accept": ".csv,.xlsx"}
+        )
+    )
+
+    def __init__(self, *args, **kwargs):
+        from apps.institutes.models import Institute
+
+        super().__init__(*args, **kwargs)
+        self.fields["default_institute"].queryset = Institute.objects.order_by(
+            "display_order", "name"
+        )

@@ -22,6 +22,7 @@ import { ApiError } from '../services/api.ts';
 import { fetchMyCallHistory } from '../services/calls.ts';
 import { openNativeDialer } from '../services/dialer.ts';
 import { completeFollowUp, fetchMyFollowUps } from '../services/followUps.ts';
+import { formatInterestedStreamLabel } from '../services/institutes.ts';
 import { fetchAssignedLeadDetail } from '../services/leads.ts';
 import { stopCallRecording } from '../services/recordingPlayback.ts';
 import { attachManualRecordingToCall } from '../services/recordingSyncEngine.ts';
@@ -657,6 +658,37 @@ export default function LeadDetailsScreen() {
                       <Text style={styles.callDateText}>
                         {formatDateTime(call.started_at)}
                       </Text>
+                      {call.interested_stream ||
+                      (call.interested_institutes && call.interested_institutes.length > 0) ||
+                      (call.interested_courses && call.interested_courses.length > 0) ? (
+                        <View style={styles.interestedSummaryBox}>
+                          {call.interested_stream ? (
+                            <Text style={styles.interestedSummaryLine}>
+                              <Text style={styles.interestedSummaryLabel}>Stream: </Text>
+                              {formatInterestedStreamLabel(
+                                call.interested_stream,
+                                call.interested_sub_stream
+                              )}
+                            </Text>
+                          ) : null}
+                          {call.interested_institutes &&
+                          call.interested_institutes.length > 0 ? (
+                            <Text style={styles.interestedSummaryLine}>
+                              <Text style={styles.interestedSummaryLabel}>Institutes: </Text>
+                              {call.interested_institutes.map((i) => i.name).join(', ')}
+                            </Text>
+                          ) : null}
+                          {call.interested_courses &&
+                          call.interested_courses.length > 0 ? (
+                            <Text style={styles.interestedSummaryLine}>
+                              <Text style={styles.interestedSummaryLabel}>Courses: </Text>
+                              {call.interested_courses
+                                .map((c) => `${c.name} (${c.institute_name})`)
+                                .join(', ')}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : null}
                       {call.employee_notes ? (
                         <Text style={styles.subCardNotes}>
                           {call.employee_notes}
@@ -1267,5 +1299,22 @@ const createStyles = (colors: AppColors) =>
     },
     buttonPressed: {
       opacity: 0.84,
+    },
+    interestedSummaryBox: {
+      marginTop: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: colors.accentSoft,
+      gap: 3,
+    },
+    interestedSummaryLine: {
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.text,
+    },
+    interestedSummaryLabel: {
+      fontWeight: '700',
+      color: colors.primary,
     },
   });

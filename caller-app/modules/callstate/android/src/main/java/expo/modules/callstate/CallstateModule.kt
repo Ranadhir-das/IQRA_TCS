@@ -280,6 +280,70 @@ class CallstateModule : Module() {
 
       context.startActivity(intent)
     }
+
+    Function("openGmailCompose") { email: String, subject: String, body: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("React context is not available")
+
+      val trimmedEmail = email.trim()
+      if (trimmedEmail.isEmpty()) {
+        return@Function false
+      }
+
+      val mailtoBuilder = StringBuilder("mailto:")
+        .append(Uri.encode(trimmedEmail))
+      val queryParts = mutableListOf<String>()
+      if (subject.isNotBlank()) {
+        queryParts.add("subject=${Uri.encode(subject)}")
+      }
+      if (body.isNotBlank()) {
+        queryParts.add("body=${Uri.encode(body)}")
+      }
+      if (queryParts.isNotEmpty()) {
+        mailtoBuilder.append("?").append(queryParts.joinToString("&"))
+      }
+      val mailtoUri = Uri.parse(mailtoBuilder.toString())
+
+      // Prefer launching the Gmail Android application directly
+      val gmailIntent = Intent(Intent.ACTION_SENDTO).apply {
+        data = mailtoUri
+        setPackage("com.google.android.gm")
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(trimmedEmail))
+        if (subject.isNotBlank()) {
+          putExtra(Intent.EXTRA_SUBJECT, subject)
+        }
+        if (body.isNotBlank()) {
+          putExtra(Intent.EXTRA_TEXT, body)
+        }
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+      }
+
+      try {
+        context.startActivity(gmailIntent)
+        return@Function true
+      } catch (_: Exception) {
+        // Fallback to any installed email client if Gmail is not installed
+      }
+
+      val fallbackIntent = Intent(Intent.ACTION_SENDTO).apply {
+        data = mailtoUri
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(trimmedEmail))
+        if (subject.isNotBlank()) {
+          putExtra(Intent.EXTRA_SUBJECT, subject)
+        }
+        if (body.isNotBlank()) {
+          putExtra(Intent.EXTRA_TEXT, body)
+        }
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+      }
+
+      try {
+        context.startActivity(fallbackIntent)
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
   }
 
   private fun startPolling() {

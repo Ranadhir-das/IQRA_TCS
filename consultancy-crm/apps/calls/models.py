@@ -56,6 +56,15 @@ class CallOutcome(models.Model):
 
 
 class Call(models.Model):
+    class InterestedStream(models.TextChoices):
+        ARTS = "ARTS", "Arts"
+        SCIENCE = "SCIENCE", "Science"
+        COMMERCE = "COMMERCE", "Commerce"
+
+    class InterestedSubStream(models.TextChoices):
+        BIOSCIENCE = "BIOSCIENCE", "Bioscience"
+        PURE_SCIENCE = "PURE_SCIENCE", "Pure Science"
+
     lead = models.ForeignKey(
         "leads.Lead",
         on_delete=models.PROTECT,
@@ -86,6 +95,20 @@ class Call(models.Model):
         validators=[SHA256_VALIDATOR],
     )
     employee_notes = models.TextField(blank=True)
+    interested_stream = models.CharField(
+        max_length=32,
+        choices=InterestedStream.choices,
+        blank=True,
+        default="",
+    )
+    interested_sub_stream = models.CharField(
+        max_length=32,
+        choices=InterestedSubStream.choices,
+        blank=True,
+        default="",
+    )
+    interested_institutes_snapshot = models.JSONField(default=list, blank=True)
+    interested_courses_snapshot = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -140,6 +163,24 @@ class Call(models.Model):
                 if changed:
                     raise ValidationError(changed)
         super().save(*args, **kwargs)
+
+    @property
+    def has_interested_details(self) -> bool:
+        return bool(
+            self.interested_stream
+            or self.interested_sub_stream
+            or self.interested_institutes_snapshot
+            or self.interested_courses_snapshot
+        )
+
+    @property
+    def interested_stream_display(self) -> str:
+        if not self.interested_stream:
+            return ""
+        stream_label = self.get_interested_stream_display()
+        if self.interested_stream == self.InterestedStream.SCIENCE and self.interested_sub_stream:
+            return f"{stream_label} — {self.get_interested_sub_stream_display()}"
+        return stream_label
 
     def __str__(self):
         return f"Call {self.pk} for lead {self.lead_id}"

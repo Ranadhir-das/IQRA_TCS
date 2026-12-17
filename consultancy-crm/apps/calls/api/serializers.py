@@ -35,6 +35,30 @@ class CallSubmissionSerializer(serializers.Serializer):
         max_length=5000,
         trim_whitespace=False,
     )
+    interested_stream = serializers.ChoiceField(
+        choices=Call.InterestedStream.choices,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    interested_sub_stream = serializers.ChoiceField(
+        choices=Call.InterestedSubStream.choices,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    interested_institute_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        max_length=100,
+    )
+    interested_course_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        max_length=200,
+    )
 
     allowed_fields = frozenset(
         {
@@ -44,6 +68,10 @@ class CallSubmissionSerializer(serializers.Serializer):
             "started_at",
             "ended_at",
             "employee_notes",
+            "interested_stream",
+            "interested_sub_stream",
+            "interested_institute_ids",
+            "interested_course_ids",
         }
     )
 
@@ -53,11 +81,31 @@ class CallSubmissionSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {field: "This field is not accepted." for field in sorted(unknown)}
             )
+        stream = (attrs.get("interested_stream") or "").strip().upper()
+        sub_stream = (attrs.get("interested_sub_stream") or "").strip().upper()
+        if sub_stream and stream != Call.InterestedStream.SCIENCE:
+            raise serializers.ValidationError(
+                {
+                    "interested_sub_stream": (
+                        "Sub-stream is only applicable when Science stream is selected."
+                    )
+                }
+            )
+        attrs["interested_stream"] = stream
+        attrs["interested_sub_stream"] = sub_stream
         return attrs
 
 
 class CallSubmissionResponseSerializer(serializers.ModelSerializer):
     lead_id = serializers.IntegerField(read_only=True)
+    interested_institutes = serializers.JSONField(
+        source="interested_institutes_snapshot",
+        read_only=True,
+    )
+    interested_courses = serializers.JSONField(
+        source="interested_courses_snapshot",
+        read_only=True,
+    )
 
     class Meta:
         model = Call
@@ -71,6 +119,10 @@ class CallSubmissionResponseSerializer(serializers.ModelSerializer):
             "ended_at",
             "duration_seconds",
             "employee_notes",
+            "interested_stream",
+            "interested_sub_stream",
+            "interested_institutes",
+            "interested_courses",
             "created_at",
         ]
         read_only_fields = fields
@@ -81,6 +133,14 @@ class CallHistorySerializer(serializers.ModelSerializer):
     lead_name = serializers.CharField(source="lead.name", read_only=True)
     has_recording = serializers.SerializerMethodField()
     recording_duration_seconds = serializers.SerializerMethodField()
+    interested_institutes = serializers.JSONField(
+        source="interested_institutes_snapshot",
+        read_only=True,
+    )
+    interested_courses = serializers.JSONField(
+        source="interested_courses_snapshot",
+        read_only=True,
+    )
 
     class Meta:
         model = Call
@@ -96,6 +156,10 @@ class CallHistorySerializer(serializers.ModelSerializer):
             "ended_at",
             "duration_seconds",
             "employee_notes",
+            "interested_stream",
+            "interested_sub_stream",
+            "interested_institutes",
+            "interested_courses",
             "has_recording",
             "recording_duration_seconds",
             "created_at",
@@ -135,6 +199,10 @@ class AdminCallHistorySerializer(CallHistorySerializer):
             "ended_at",
             "duration_seconds",
             "employee_notes",
+            "interested_stream",
+            "interested_sub_stream",
+            "interested_institutes",
+            "interested_courses",
             "has_recording",
             "recording_duration_seconds",
             "created_at",
